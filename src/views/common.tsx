@@ -5,8 +5,15 @@ import { resolveFileUrl } from "../data/files";
 import type { PageMeta } from "../data/pages";
 import { translate, useT, type Lang } from "../i18n";
 import { useStore } from "../store";
+import { GLYPHS, validColor } from "./icons";
 
-export function PageIcon({ page, size = 18 }: { page: Pick<PageMeta, "icon" | "kind">; size?: number }) {
+export function PageIcon({
+  page,
+  size = 18,
+}: {
+  page: Pick<PageMeta, "icon" | "kind"> & Partial<Pick<PageMeta, "icon_glyph" | "icon_color">>;
+  size?: number;
+}) {
   if (page.icon)
     return (
       <span
@@ -16,15 +23,24 @@ export function PageIcon({ page, size = 18 }: { page: Pick<PageMeta, "icon" | "k
         {page.icon}
       </span>
     );
+  const color = validColor(page.icon_color);
   const Icon =
-    page.kind === "semester"
+    (page.icon_glyph && GLYPHS[page.icon_glyph]) ||
+    (page.kind === "semester"
       ? GraduationCap
       : page.kind === "course"
         ? BookOpen
         : page.kind === "database"
           ? Table2
-          : FileText;
-  return <Icon size={size} strokeWidth={1.75} className="shrink-0 text-muted" />;
+          : FileText);
+  return (
+    <Icon
+      size={size}
+      strokeWidth={color ? 2 : 1.75}
+      className={`shrink-0 ${color ? "" : "text-muted"}`}
+      style={color ? { color } : undefined}
+    />
+  );
 }
 
 const DAY = 86_400_000;

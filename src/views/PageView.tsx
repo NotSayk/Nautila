@@ -13,6 +13,7 @@ import {
   Lock,
   MoreHorizontal,
   MoveHorizontal,
+  Paintbrush,
   SmilePlus,
   Star,
   Table2,
@@ -57,7 +58,8 @@ import { printHtml } from "../export/print";
 import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle, TopBar } from "./common";
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
-import { EmojiPicker } from "./EmojiPicker";
+import { IconPicker } from "./IconPicker";
+import { pageStyle, styleCss, styleScope } from "../data/styles";
 import { moveToTrash } from "./actions";
 import { HistoryDialog } from "./HistoryDialog";
 import { ShareDialog } from "./ShareDialog";
@@ -117,6 +119,8 @@ export function PageView({ id }: { id: string }) {
   const t = useT();
   const lang = useStore((s) => s.lang);
   const pages = useStore((s) => s.pages);
+  const styles = useStore((s) => s.styles);
+  const defaultStyle = styles.find((s) => s.is_default);
   const navigate = useStore((s) => s.navigate);
   const refreshPages = useStore((s) => s.refreshPages);
   const page = pages.find((p) => p.id === id);
@@ -194,6 +198,8 @@ export function PageView({ id }: { id: string }) {
     await refreshPages();
   };
   const tags = pageTags(page);
+  const textStyle = pageStyle(page.style_id, styles);
+  const hasIcon = !!(page.icon || page.icon_glyph || page.icon_color);
   const saveTags = (next: string[]) => saveMeta({ tags: next.length ? JSON.stringify(next) : null });
 
   const trail: PageMeta[] = [];
@@ -338,6 +344,32 @@ export function PageView({ id }: { id: string }) {
                     checked: page.font === font,
                     onClick: () => saveMeta({ font }),
                   })),
+                  "separator" as const,
+                  { note: t("textStyle") },
+                  {
+                    icon: <Paintbrush size={16} />,
+                    label: defaultStyle ? `${t("styleDefault")} (${defaultStyle.name})` : t("styleDefault"),
+                    // Aucun style choisi, ou un style supprimé depuis : c'est le style par défaut qui s'applique.
+                    checked: page.style_id !== "none" && !styles.some((s) => s.id === page.style_id),
+                    onClick: () => saveMeta({ style_id: null }),
+                  },
+                  {
+                    icon: <Paintbrush size={16} />,
+                    label: t("styleNone"),
+                    checked: page.style_id === "none",
+                    onClick: () => saveMeta({ style_id: "none" }),
+                  },
+                  ...styles.map((s) => ({
+                    icon: <Paintbrush size={16} />,
+                    label: s.name,
+                    checked: page.style_id === s.id,
+                    onClick: () => saveMeta({ style_id: s.id }),
+                  })),
+                  {
+                    icon: <Paintbrush size={16} />,
+                    label: t("manageStyles"),
+                    onClick: () => useStore.setState({ stylesOpen: textStyle?.id ?? true }),
+                  },
                   "separator" as const,
                   {
                     icon: <ALargeSmall size={16} />,
@@ -484,13 +516,14 @@ export function PageView({ id }: { id: string }) {
         </Popover>
       )}
 
+      {textStyle && <style>{styleCss(textStyle.config, `.${styleScope(textStyle.id)}`)}</style>}
       <div
         className={`mx-auto pb-40 ${page.full_width || isDatabase ? "" : "max-w-[900px]"} ${
           page.font === "sans" ? "" : `page-${page.font}`
-        } ${page.small_text ? "page-small" : ""}`}
+        } ${page.small_text ? "page-small" : ""} ${textStyle ? styleScope(textStyle.id) : ""}`}
       >
-        <div className={`group px-(--page-pad) ${page.cover ? (page.icon ? "" : "pt-6") : "pt-16"}`}>
-          {page.icon && (
+        <div className={`group px-(--page-pad) ${page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
+          {hasIcon && (
             <button
               aria-label={t("addIcon")}
               disabled={!!page.locked}
@@ -499,12 +532,12 @@ export function PageView({ id }: { id: string }) {
                 page.cover ? "-mt-9" : ""
               }`}
             >
-              {page.icon}
+              {page.icon || <PageIcon page={page} size={60} />}
             </button>
           )}
-          {!page.locked && (!page.icon || !page.cover) && (
+          {!page.locked && (!hasIcon || !page.cover) && (
             <div className="no-print -ml-1.5 mb-1 flex h-7 gap-1 text-faint opacity-0 focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
-              {!page.icon && (
+              {!hasIcon && (
                 <button
                   onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
                   className="flex items-center gap-1.5 rounded px-1.5 hover:bg-hover"
@@ -525,11 +558,11 @@ export function PageView({ id }: { id: string }) {
             </div>
           )}
           {picker && (
-            <EmojiPicker
+            <IconPicker
               anchor={picker}
+              page={page}
               onClose={() => setPicker(null)}
-              onPick={(icon) => void saveMeta({ icon })}
-              onRemove={page.icon ? () => void saveMeta({ icon: null }) : undefined}
+              onChange={(patch) => void saveMeta(patch)}
             />
           )}
 

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { cardStats } from "./data/cards";
 import { createPage, listPages, type PageKind, type PageMeta } from "./data/pages";
+import { listStyles, type TextStyle } from "./data/styles";
 import { translate, type Lang } from "./i18n";
 import { parseRoute, routeHash, type Route } from "./route";
 
@@ -68,6 +69,10 @@ type State = {
   tabs: Route[];
   tab: number;
   pages: PageMeta[];
+  /** Styles de texte (titres, paragraphes…), rechargés avec les pages. */
+  styles: TextStyle[];
+  /** Fenêtre des styles : ouverte (avec le style à afficher, ou true). */
+  stylesOpen: string | boolean;
   dueCount: number;
   lang: Lang;
   /** Choix de l'utilisateur ; `dark` en est le résultat effectif (le thème système change en direct). */
@@ -107,6 +112,8 @@ export const useStore = create<State>((set, get) => ({
   tabs: initial.tabs,
   tab: initial.tab,
   pages: [],
+  styles: [],
+  stylesOpen: false,
   dueCount: 0,
   lang:
     stored("nautila.lang") === "en"
@@ -180,7 +187,10 @@ export const useStore = create<State>((set, get) => ({
     keepTabs(next, active);
     location.hash = routeHash(next[active]);
   },
-  refreshPages: async () => set({ pages: await listPages() }),
+  refreshPages: async () => {
+    const [pages, styles] = await Promise.all([listPages(), listStyles().catch(() => get().styles)]);
+    set({ pages, styles });
+  },
   refreshDue: async () => set({ dueCount: (await cardStats()).due }),
   newPage: async ({ parentId, kind }) => {
     const page = await createPage({ parentId, kind });

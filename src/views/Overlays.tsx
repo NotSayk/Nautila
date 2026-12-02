@@ -2,7 +2,13 @@ import { useEffect } from "react";
 import { useT, type Key } from "../i18n";
 import { fmtKeys } from "../util/platform";
 import { useStore } from "../store";
+import { canUndo, undoLast } from "./actions";
 import { openDailyNote } from "./daily";
+
+/** Le raccourci vise un champ de saisie ou l'éditeur, qui ont leur propre annulation. */
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || !!target.closest("input, textarea, select, [contenteditable=true], .bn-editor"));
 import { Modal } from "./dialogs";
 
 // `{mod}`, `{shift}`, `{alt}` et `{space}` s'adaptent à la plateforme et à la langue (voir fmtKeys).
@@ -20,6 +26,8 @@ const SHORTCUTS: [Key, [Key, string][]][] = [
       ["scSwitchTab", "{mod} {alt} ← / →"],
       ["scHistory", "{alt} ← / {alt} →"],
       ["scHelp", "{mod} /"],
+      ["scDeletePage", "{del}"],
+      ["scRestorePage", "{mod} Z"],
     ],
   ],
   [
@@ -112,6 +120,11 @@ export function useGlobalShortcuts() {
       // Une touche qui donne un autre caractère que la lettre du raccourci est une saisie.
       if (altGr && e.key.length === 1 && key !== e.code.replace(/^Key/, "").toLowerCase()) return;
       if (!e.altKey) {
+        // Ctrl+Z hors d'un champ et hors de l'éditeur : rétablit la dernière page mise à la corbeille.
+        if (key === "z" && !e.shiftKey) {
+          if (!isTyping(e.target) && canUndo()) run(() => void undoLast());
+          return;
+        }
         if (key === "k" && !e.shiftKey) run(() => store.setSearchOpen(true));
         else if (key === "\\") run(() => store.setSidebarOpen(!store.sidebarOpen));
         else if (key === "/") run(() => useStore.setState({ shortcutsOpen: true }));

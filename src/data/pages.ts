@@ -16,6 +16,11 @@ export type PageMeta = {
   kind: PageKind;
   title: string;
   icon: string | null;
+  /** Icône dessinée (voir src/views/IconPicker.tsx) et sa couleur, utilisées quand il n'y a pas d'emoji. */
+  icon_glyph: string | null;
+  icon_color: string | null;
+  /** Style de texte : identifiant, « none » (aucun) ou null (style par défaut). */
+  style_id: string | null;
   position: number;
   favorite: number;
   full_width: number;
@@ -33,7 +38,7 @@ export type PageMeta = {
 };
 
 const META =
-  "id, parent_id, kind, title, icon, position, favorite, full_width, cover, locked, font, small_text, share_id, tags, created_at, updated_at, deleted_at";
+  "id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, position, favorite, full_width, cover, locked, font, small_text, share_id, tags, created_at, updated_at, deleted_at";
 
 export const listPages = () =>
   db().all<PageMeta>(
@@ -79,6 +84,9 @@ export async function createPage(input: {
     kind: input.kind ?? "note",
     title: input.title ?? "",
     icon: input.icon ?? null,
+    icon_glyph: null,
+    icon_color: null,
+    style_id: null,
     position: input.position ?? now,
     favorite: 0,
     full_width: 0,
@@ -108,6 +116,9 @@ export type PagePatch = {
   share_id?: string | null;
   tags?: string | null;
   icon?: string | null;
+  icon_glyph?: string | null;
+  icon_color?: string | null;
+  style_id?: string | null;
   cover?: string | null;
   font?: PageFont;
   favorite?: boolean;
@@ -122,6 +133,9 @@ const PATCH_COLUMNS = new Set([
   "share_id",
   "tags",
   "icon",
+  "icon_glyph",
+  "icon_color",
+  "style_id",
   "cover",
   "font",
   "favorite",
@@ -180,8 +194,8 @@ export async function duplicatePage(id: string, suffix: string): Promise<string>
     const top = page.id === id;
     // La copie racine passe en dernier de sa fratrie ; les sous-pages gardent leur position (colonne NOT NULL).
     statements.push({
-      sql: `INSERT INTO pages (id, parent_id, kind, title, icon, position, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, created_at, updated_at)
-       SELECT ?, ?, kind, title || ?, icon, ${top ? "?" : "position"}, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, ?, ? FROM pages WHERE id = ?`,
+      sql: `INSERT INTO pages (id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, position, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, created_at, updated_at)
+       SELECT ?, ?, kind, title || ?, icon, icon_glyph, icon_color, style_id, ${top ? "?" : "position"}, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, ?, ? FROM pages WHERE id = ?`,
       params: [
         newId,
         top ? src.parent_id : (copyOf.get(page.parent_id ?? "") ?? null),

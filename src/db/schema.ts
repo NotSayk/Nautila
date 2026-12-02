@@ -16,13 +16,14 @@ export const SYNC_TABLES: Record<string, string[]> = {
   events: ["id"],
   review_log: ["id"],
   study_log: ["id"],
+  styles: ["id"],
 };
 
 /**
  * Tables apparues après la 0.2.5 : un serveur plus ancien refuserait le lot entier qui les contient.
  * Elles ne partent que vers un serveur qui annonce les connaître (voir src/sync/engine.ts).
  */
-export const NEWER_SYNC_TABLES = ["review_log", "study_log"];
+export const NEWER_SYNC_TABLES = ["review_log", "study_log", "styles"];
 
 /** Chaque écriture locale note la ligne dans sync_log, sauf pendant l'application de changements distants. */
 function syncTriggers(tables: string[]): string[] {
@@ -263,6 +264,24 @@ const MIGRATIONS: string[][] = [
     )`,
     `CREATE INDEX study_log_started ON study_log (started_at)`,
     ...syncTriggers(["review_log", "study_log"]),
+  ],
+  [
+    // --- Personnalisation. ---
+    // Icône dessinée (nom d'une icône de la bibliothèque) et sa couleur, quand la page n'a pas d'emoji.
+    `ALTER TABLE pages ADD COLUMN icon_glyph TEXT`,
+    `ALTER TABLE pages ADD COLUMN icon_color TEXT`,
+    // Style de texte de la page : identifiant d'un style, « none » pour aucun, null pour le style par défaut.
+    `ALTER TABLE pages ADD COLUMN style_id TEXT`,
+    // Styles de texte (couleur, police, taille des titres et des paragraphes), en JSON dans `config`.
+    `CREATE TABLE styles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      config TEXT NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+    ...syncTriggers(["styles"]),
   ],
 ];
 

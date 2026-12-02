@@ -77,6 +77,7 @@ const TABLES = new Set([
   "refs",
   "events",
   "review_log", "study_log",
+  "styles",
 ]);
 
 function registrationMode() {

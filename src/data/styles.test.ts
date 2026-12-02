@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { migratedDb } from "../db/testdb";
+import { createPage, duplicatePage, listPages, updatePageMeta } from "./pages";
+import {
+  cleanConfig,
+  createStyle,
+  deleteStyle,
+  listStyles,
+  pageStyle,
+  setDefaultStyle,
+  styleCss,
+  styleScope,
+  updateStyle,
+} from "./styles";
+
+beforeEach(async () => {
+  await migratedDb();
+});
+
+describe("cleanConfig", () => {
+  it("ne garde que des valeurs reconnues", () => {
+    const raw = {
+      h1: { color: "#ff0000", font: "serif", size: 300, bold: true },
+      h2: { color: "red; background: url(x)", font: "Arial; } body { display:none", size: "20" },
+      body: { background: "#00ff00", italic: "yes" },
+      evil: { color: "#000000" },
+    };
+    expect(cleanConfig(raw)).toEqual({
+      h1: { color: "#ff0000", font: "serif", size: 96, bold: true },
+      body: { background: "#00ff00" },
+    });
+  });
+
+  it("supporte une configuration absente ou invalide", () => {
+    expect(cleanConfig(null)).toEqual({});
+    expect(cleanConfig("x")).toEqual({});
+  });
+});
+
+describe("styleCss", () => {
+  it("produit des règles limitées à la portée donnée", () => {
+    const css = styleCss({ h1: { color: "#2563eb", size: 30, underline: true }, body: { font: "mono" } }, ".scope");
+    expect(css).toContain('.scope .bn-editor .bn-block-content[data-content-type="heading"][data-level="1"]');
+    expect(css).toContain('.scope .bn-editor .bn-block-content[data-content-type="heading"]:not([data-level])');
+    expect(css).toContain("color: #2563eb");
+    expect(css).toContain("--level: 30px");
+    expect(css).toContain("text-decoration: underline");
+    expect(css).toMatch(/\.scope \.bn-editor \{ font-family: .*monospace/);
+    expect(css.split("\n").every((rule) => rule.startsWith(".scope "))).toBe(true);
+  });
+
+  it("ignore les valeurs injectées", () => {
+    const css = styleCss({ h1: { color: "red} body{display:none" } } as never, ".scope");
+    expect(css).toBe("");
+  });
+
+  it("donne une classe sûre", () => {
+    expect(styleScope('a"b c{d}-1')).toBe("ts-abcd-1");
+  });
+});
+
+describe("styles en base", () => {
+  it("crée, modifie et liste les styles", async () => {
+    const id = await createStyle("Coloré", { h1: { color: "#ff0000" } });
+    await updateStyle(id, { name: "Rouge", config: { h1: { color: "#aa0000" }, h2: { italic: true } } });
+    const [style] = await listStyles();
+    expect(style).toMatchObject({ id, name: "Rouge", is_default: 0 });
+    expect(style.config).toEqual({ h1: { color: "#aa0000" }, h2: { italic: true } });
+  });
+
+  it("n'a qu'un style par défaut", async () => {
+    const a = await createStyle("A", {});
+    const b = await createStyle("B", {});
+    await setDefaultStyle(a);
+    await setDefaultStyle(b);
+    expect((await listStyles()).map((s) => [s.name, s.is_default])).toEqual([
+      ["A", 0],
+      ["B", 1],
+    ]);
+    await setDefaultStyle(null);
+    expect((await listStyles()).every((s) => !s.is_default)).toBe(true);
+  });
+
+  it("applique le style de la page, sinon celui par défaut, sauf « aucun »", async () => {
+    const a = await createStyle("A", {});
+    const b = await createStyle("B", {});
+    await setDefaultStyle(a);
+    const styles = await listStyles();
+    expect(pageStyle(null, styles)?.id).toBe(a);
+    expect(pageStyle(b, styles)?.id).toBe(b);
+    expect(pageStyle("disparu", styles)?.id).toBe(a);
+    expect(pageStyle("none", styles)).toBeNull();
+  });
+
+  it("remet les pages au style par défaut quand leur style est supprimé", async () => {
+    const id = await createStyle("A", {});
+    const page = await createPage({ title: "Note" });
+    await updatePageMeta(page.id, { style_id: id });
+    await deleteStyle(id);
+    expect(await listStyles()).toEqual([]);
+    expect((await listPages()).find((p) => p.id === page.id)?.style_id).toBeNull();
+  });
+});
+
+describe("icône et style d'une page", () => {
+  it("sont enregistrés et recopiés à la duplication", async () => {
+    const page = await createPage({ title: "Cours" });
+    await updatePageMeta(page.id, { icon_glyph: "flask", icon_color: "#16a34a", style_id: "s1" });
+    const copyId = await duplicatePage(page.id, " (copie)");
+    const copy = (await listPages()).find((p) => p.id === copyId);
+    expect(copy).toMatchObject({ icon_glyph: "flask", icon_color: "#16a34a", style_id: "s1" });
+  });
+});

@@ -12,6 +12,7 @@ import { JoinView, PublicView } from "./views/ShareDialog";
 import { ConfirmHost } from "./views/dialogs";
 import { ShortcutsDialog, Toast, useGlobalShortcuts } from "./views/Overlays";
 import { SyncDialog } from "./views/SyncDialog";
+import { StylesDialog } from "./views/StylesDialog";
 import { MoveDialog } from "./views/MoveDialog";
 import { PageView } from "./views/PageView";
 import { Review } from "./views/Review";
@@ -156,6 +157,7 @@ export function App() {
   const moveIds = useStore((s) => s.moveIds);
   const syncOpen = useStore((s) => s.syncOpen);
   const shortcutsOpen = useStore((s) => s.shortcutsOpen);
+  const stylesOpen = useStore((s) => s.stylesOpen);
 
   const load = useCallback((retry = false) => {
     if (retry) {
@@ -222,6 +224,7 @@ export function App() {
       {moveIds && <MoveDialog ids={moveIds} />}
       {syncOpen && <SyncDialog />}
       {shortcutsOpen && <ShortcutsDialog />}
+      {stylesOpen !== false && <StylesDialog />}
       <Toast />
       <ConfirmHost />
     </div>

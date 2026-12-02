@@ -6,16 +6,15 @@ import { Popover } from "./common";
 
 const cache = new Map<string, Promise<FrimousseEmojiData>>();
 
-export function EmojiPicker({
-  anchor,
-  onClose,
+/** Recherche et grille d'emojis, sans le panneau qui les entoure (voir EmojiPicker et IconPicker). */
+export function EmojiGrid({
   onPick,
   onRemove,
+  autoFocus = true,
 }: {
-  anchor: DOMRect;
-  onClose: () => void;
   onPick: (emoji: string) => void;
   onRemove?: () => void;
+  autoFocus?: boolean;
 }) {
   const t = useT();
   const lang = useStore((s) => s.lang);
@@ -37,29 +36,18 @@ export function EmojiPicker({
     return data.categories.map((c) => ({ label: c.label, emojis: data.emojis.filter((e) => e.category === c.index) }));
   }, [data, query, lang]);
 
-  const pick = (emoji: string) => {
-    onClose();
-    onPick(emoji);
-  };
-
   return (
-    <Popover anchor={anchor} onClose={onClose} width={344}>
+    <>
       <div className="flex items-center gap-1 p-1">
         <input
-          autoFocus
+          autoFocus={autoFocus}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("search")}
           className="h-7 min-w-0 flex-1 rounded bg-hover px-2 placeholder:text-faint"
         />
         {onRemove && (
-          <button
-            className="h-7 rounded px-2 text-muted hover:bg-hover"
-            onClick={() => {
-              onClose();
-              onRemove();
-            }}
-          >
+          <button className="h-7 rounded px-2 text-muted hover:bg-hover" onClick={onRemove}>
             {t("removeIcon")}
           </button>
         )}
@@ -73,7 +61,7 @@ export function EmojiPicker({
                 <button
                   key={e.emoji}
                   title={e.label}
-                  onClick={() => pick(e.emoji)}
+                  onClick={() => onPick(e.emoji)}
                   className="grid size-9 place-items-center rounded text-[22px] leading-none hover:bg-hover"
                 >
                   {e.emoji}
@@ -84,6 +72,36 @@ export function EmojiPicker({
         ))}
         {data && query.trim() && groups[0].emojis.length === 0 && <p className="p-2 text-muted">{t("noResults")}</p>}
       </div>
+    </>
+  );
+}
+
+export function EmojiPicker({
+  anchor,
+  onClose,
+  onPick,
+  onRemove,
+}: {
+  anchor: DOMRect;
+  onClose: () => void;
+  onPick: (emoji: string) => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={344}>
+      <EmojiGrid
+        onPick={(emoji) => {
+          onClose();
+          onPick(emoji);
+        }}
+        onRemove={
+          onRemove &&
+          (() => {
+            onClose();
+            onRemove();
+          })
+        }
+      />
     </Popover>
   );
 }

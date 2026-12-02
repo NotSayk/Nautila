@@ -16,8 +16,13 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 
 **Pages**
 - Semestres, matières et pages imbriqués ; favoris, fil d'Ariane, sous-pages.
-- Icône, couverture, police et largeur par page, verrouillage, compteur de mots.
-- Renommer, dupliquer, déplacer et réordonner par glisser-déposer.
+- Icône, couverture, police et largeur par page, verrouillage, compteur de mots. L'icône peut être un emoji
+  ou une icône dessinée dans la couleur de son choix (à changer depuis la page ou le menu « … » de l'arbre).
+- Styles de texte enregistrés : couleur, police, taille, gras, italique, souligné, majuscules et fond
+  pour le titre, les titres 1 à 3, les paragraphes et les citations ; un style par défaut pour toutes les
+  pages, ou un style au choix par page.
+- Renommer, dupliquer, déplacer et réordonner par glisser-déposer ; barre latérale redimensionnable à la souris.
+- Touche Suppr sur la page sélectionnée dans l'arbre pour la mettre à la corbeille, Ctrl+Z pour la rétablir.
 - Liens entre pages (`@`) et rétroliens, recherche plein texte (`Ctrl K`).
 - Modèles fournis et modèles personnalisés, historique des versions, corbeille.
 - Étiquettes (`#étiquette` dans la recherche), commentaires sur un bloc, sélection de plusieurs pages.

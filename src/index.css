@@ -323,6 +323,12 @@ input[type="radio"]:focus-visible {
   font-size: 14px;
 }
 
+/* Pendant le redimensionnement de la barre latérale : curseur partout, pas de sélection de texte. */
+body.resizing-sidebar {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .tag-gray {
   background: #e3e2e0;
   color: #32302c;

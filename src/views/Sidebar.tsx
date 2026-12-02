@@ -24,6 +24,8 @@ import {
   Moon,
   Sun,
   MoreHorizontal,
+  Paintbrush,
+  Shapes,
   NotebookPen,
   Pencil,
   Plus,
@@ -36,7 +38,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { download, exportBackup, importBackup } from "../data/backup";
-import { duplicatePage, movePage, restorePage, trashPage, updatePageMeta, type PageMeta } from "../data/pages";
+import { duplicatePage, movePage, updatePageMeta, type PageMeta, type PagePatch } from "../data/pages";
 import { importFiles } from "../data/importer";
 import { dailyId } from "../data/daily";
 import { dayKey } from "../data/stats";
@@ -45,7 +47,8 @@ import { enableReminders } from "../reminders";
 import { useT } from "../i18n";
 import { fmtKeys } from "../util/platform";
 import { useStore, type Route } from "../store";
-import { moveToTrash } from "./actions";
+import { moveManyToTrash, moveToTrash } from "./actions";
+import { IconPicker } from "./IconPicker";
 import { IconButton, Menu, PageIcon } from "./common";
 import { confirmDialog, notify } from "./dialogs";
 import { AppUpdate, useUpdateMenuItems } from "./AppUpdate";
@@ -53,6 +56,13 @@ import { Pomodoro } from "./Pomodoro";
 import { JoinDialog } from "./ShareDialog";
 
 const ICON = { size: 18, strokeWidth: 1.75 } as const;
+const WIDTH_KEY = "nautila.sidebarWidth";
+const DEFAULT_WIDTH = 240;
+const MIN_WIDTH = 180;
+const MAX_WIDTH = 640;
+/** Largeur bornée ; la page garde toujours au moins 320 px. */
+const clampWidth = (w: number) =>
+  Math.round(Math.min(Math.max(w, MIN_WIDTH), Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, innerWidth - 320))));
 const ROW = "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left font-medium text-muted hover:bg-hover";
 // Un peu plus grand au doigt que le pointeur de souris.
 const ROW_ACTION =
@@ -125,6 +135,8 @@ function PageRow({
 }) {
   const t = useT();
   const [renaming, setRenaming] = useState(false);
+  const [iconAnchor, setIconAnchor] = useState<DOMRect | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   const route = useStore((s) => s.route);
   const navigate = useStore((s) => s.navigate);
   const newPage = useStore((s) => s.newPage);
@@ -140,9 +152,16 @@ function PageRow({
     await useStore.getState().refreshPages();
   };
 
+  const saveIcon = async (patch: PagePatch) => {
+    await updatePageMeta(page.id, patch);
+    await useStore.getState().refreshPages();
+  };
+
   return (
     <>
       <div
+        ref={rowRef}
+        data-page-id={page.id}
         draggable={!!drag && !renaming}
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = "move";
@@ -207,6 +226,7 @@ function PageRow({
             }}
             onAuxClick={(e) => e.button === 1 && useStore.getState().openTab({ view: "page", id: page.id })}
             onDoubleClick={() => setRenaming(true)}
+            data-page-link
             className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
           >
             <PageIcon page={page} />
@@ -228,6 +248,11 @@ function PageRow({
                 ? { icon: <StarOff size={16} />, label: t("removeFavorite"), onClick: () => setFavorite(page, false) }
                 : { icon: <Star size={16} />, label: t("addFavorite"), onClick: () => setFavorite(page, true) },
               { icon: <Pencil size={16} />, label: t("rename"), onClick: () => setRenaming(true) },
+              {
+                icon: <Shapes size={16} />,
+                label: t("changeIcon"),
+                onClick: () => rowRef.current && setIconAnchor(rowRef.current.getBoundingClientRect()),
+              },
               { icon: <Copy size={16} />, label: t("duplicate"), onClick: () => duplicate(page, t("copySuffix")) },
               {
                 icon: <CornerUpRight size={16} />,
@@ -253,6 +278,9 @@ function PageRow({
           )}
         </span>
       </div>
+      {iconAnchor && (
+        <IconPicker anchor={iconAnchor} page={page} onClose={() => setIconAnchor(null)} onChange={saveIcon} />
+      )}
       {expanded &&
         kids.map((k) => (
           <PageRow
@@ -406,24 +434,80 @@ export function Sidebar() {
   // Une page supprimée ou déplacée ailleurs sort de la sélection.
   const chosen = pages.filter((p) => selected.has(p.id));
   const trashSelected = async () => {
-    for (const page of chosen) await trashPage(page.id);
+    const list = chosen;
     setSelected(new Set());
-    await useStore.getState().refreshPages();
-    await useStore.getState().refreshDue();
-    if (route.view === "page" && selected.has(route.id)) navigate({ view: "home" });
-    useStore.setState({
-      toast: {
-        message: `${chosen.length} × ${t("trashed").toLowerCase()}`,
-        action: {
-          label: t("undoAction"),
-          run: async () => {
-            for (const page of chosen) await restorePage(page.id);
-            await useStore.getState().refreshPages();
-            await useStore.getState().refreshDue();
-          },
-        },
-      },
-    });
+    await moveManyToTrash(list);
+  };
+
+  /**
+   * Touche Suppr (ou ⌘⌫ sur Mac) dans l'arbre : met à la corbeille la sélection, sinon la page dont la
+   * ligne a le focus (celle qu'on vient de cliquer). Le focus passe ensuite à la ligne voisine.
+   */
+  const onTreeKey = async (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const del = e.key === "Delete" || (e.key === "Backspace" && e.metaKey);
+    if (!del || e.defaultPrevented) return;
+    const el = e.target as HTMLElement;
+    if (el.closest("input, textarea, [contenteditable=true]")) return;
+    const row = el.closest<HTMLElement>("[data-page-id]");
+    const targets = chosen.length > 0 ? chosen : pages.filter((p) => p.id === row?.dataset.pageId);
+    if (targets.length === 0) return;
+    e.preventDefault();
+    const container = e.currentTarget;
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-page-id]")];
+    const gone = new Set(targets.map((p) => p.id));
+    const at = row ? rows.indexOf(row) : -1;
+    const next =
+      rows.slice(at + 1).find((r) => !gone.has(r.dataset.pageId!)) ??
+      rows
+        .slice(0, Math.max(at, 0))
+        .reverse()
+        .find((r) => !gone.has(r.dataset.pageId!));
+    const nextId = next?.dataset.pageId;
+    if (chosen.length > 0) await trashSelected();
+    else await moveToTrash(targets[0]);
+    if (nextId)
+      requestAnimationFrame(() =>
+        container.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(nextId)}"] [data-page-link]`)?.focus(),
+      );
+  };
+
+  // Largeur de la barre latérale, réglable à la souris (poignée sur le bord droit) et mémorisée.
+  const [width, setWidth] = useState(() => {
+    try {
+      return clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH);
+    } catch {
+      return DEFAULT_WIDTH;
+    }
+  });
+  const [resizing, setResizing] = useState(false);
+  useEffect(() => {
+    if (resizing) return;
+    try {
+      localStorage.setItem(WIDTH_KEY, String(width));
+    } catch {
+      /* préférence non mémorisée, sans gravité */
+    }
+  }, [width, resizing]);
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = width;
+    setResizing(true);
+    document.body.classList.add("resizing-sidebar");
+    const move = (ev: PointerEvent) => setWidth(clampWidth(startWidth + ev.clientX - startX));
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-sidebar");
+      setResizing(false);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
   };
 
   const go = (r: Route) => () => navigate(r);
@@ -465,10 +549,35 @@ export function Sidebar() {
         inert={!sidebarOpen}
         aria-hidden={!sidebarOpen}
         aria-label="Nautila"
-        className={`group/side fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col bg-panel shadow-[inset_-1px_0_0_var(--color-line)] transition-[translate,margin] duration-200 md:static ${
-          sidebarOpen ? "" : "-translate-x-full md:-ml-60"
-        }`}
+        style={{ "--side-w": `${width}px` } as React.CSSProperties}
+        className={`group/side fixed inset-y-0 left-0 z-40 flex w-(--side-w) max-w-[85vw] shrink-0 flex-col bg-panel shadow-[inset_-1px_0_0_var(--color-line)] duration-200 md:relative md:max-w-none ${
+          resizing ? "transition-none" : "transition-[translate,margin]"
+        } ${sidebarOpen ? "" : "-translate-x-full md:-ml-(--side-w)"}`}
       >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("resizeSidebar")}
+          aria-valuenow={width}
+          aria-valuemin={MIN_WIDTH}
+          aria-valuemax={MAX_WIDTH}
+          title={t("resizeSidebar")}
+          tabIndex={0}
+          onPointerDown={startResize}
+          onDoubleClick={() => setWidth(DEFAULT_WIDTH)}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 40 : 10;
+            if (e.key === "ArrowLeft") setWidth((w) => clampWidth(w - step));
+            else if (e.key === "ArrowRight") setWidth((w) => clampWidth(w + step));
+            else return;
+            e.preventDefault();
+          }}
+          className={`group/handle absolute inset-y-0 -right-1.5 z-10 w-3 cursor-col-resize touch-none max-md:hidden ${
+            resizing ? "is-resizing" : ""
+          }`}
+        >
+          <span className="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-accent opacity-0 transition-opacity group-hover/handle:opacity-60 group-focus-visible/handle:opacity-100 group-[.is-resizing]/handle:opacity-100" />
+        </div>
         <div className="flex h-11 items-center gap-2 px-3">
           <img src="/icon.svg" alt="" className="size-5 rounded" />
           <span className="flex-1 truncate font-semibold">Nautila</span>
@@ -535,7 +644,7 @@ export function Sidebar() {
           />
         </nav>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-4" onKeyDown={onTreeKey}>
           {favorites.length > 0 && (
             <>
               <SectionHeader label={t("favorites")} />
@@ -623,6 +732,11 @@ export function Sidebar() {
                   ),
               },
               { icon: <Upload size={16} />, label: t("importBackup"), onClick: () => fileInput.current?.click() },
+              {
+                icon: <Paintbrush size={16} />,
+                label: t("textStyles"),
+                onClick: () => useStore.setState({ stylesOpen: true }),
+              },
               { icon: <Users size={16} />, label: t("joinShared"), onClick: () => setJoinOpen(true) },
               { icon: <FileDown size={16} />, label: t("importDocs"), onClick: () => mdInput.current?.click() },
               "separator",
