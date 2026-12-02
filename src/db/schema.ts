@@ -17,13 +17,14 @@ export const SYNC_TABLES: Record<string, string[]> = {
   review_log: ["id"],
   study_log: ["id"],
   styles: ["id"],
+  settings: ["key"],
 };
 
 /**
  * Tables apparues après la 0.2.5 : un serveur plus ancien refuserait le lot entier qui les contient.
  * Elles ne partent que vers un serveur qui annonce les connaître (voir src/sync/engine.ts).
  */
-export const NEWER_SYNC_TABLES = ["review_log", "study_log", "styles"];
+export const NEWER_SYNC_TABLES = ["review_log", "study_log", "styles", "settings"];
 
 /** Chaque écriture locale note la ligne dans sync_log, sauf pendant l'application de changements distants. */
 function syncTriggers(tables: string[]): string[] {
@@ -282,6 +283,16 @@ const MIGRATIONS: string[][] = [
       updated_at INTEGER NOT NULL
     )`,
     ...syncTriggers(["styles"]),
+  ],
+  [
+    // --- Réglages partagés entre les appareils (ex. « print » : réglages d'impression et de PDF). ---
+    // `value` est du JSON ; chaque réglage se synchronise comme une ligne, le plus récent l'emporte.
+    `CREATE TABLE settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`,
+    ...syncTriggers(["settings"]),
   ],
 ];
 

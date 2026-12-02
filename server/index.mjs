@@ -78,6 +78,7 @@ const TABLES = new Set([
   "events",
   "review_log", "study_log",
   "styles",
+  "settings",
 ]);
 
 function registrationMode() {

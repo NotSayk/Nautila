@@ -62,7 +62,7 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Impression et PDF réglables : format (A3, A4, A5, Letter, Legal), orientation, marges, taille du texte,
   en-tête et pied de page à trois zones avec variables (`{titre}`, `{chemin}`, `{date}`, `{page}`, `{pages}`),
   titre, icône, couverture, étiquettes et fonds à inclure ou non, nouvelle page avant chaque Titre 1 ;
-  le style de texte de la page s'applique aussi à l'export. Réglages mémorisés sur l'appareil.
+  le style de texte de la page s'applique aussi à l'export. Réglages synchronisés entre les appareils.
 - Import Markdown, Word (.docx), PDF (une page par document) et export Notion (.zip : pages, images, bases de données, relations
   entre bases, choix multiples et liens entre pages) ; sauvegarde et restauration complètes en JSON.
 - Synchronisation entre appareils via un serveur auto-hébergé, avec comptes.

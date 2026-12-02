@@ -1,8 +1,9 @@
 import { Printer, RotateCcw, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BAND_VARIABLES,
   bandPreview,
+  cachedPrintSettings,
   DEFAULT_PRINT,
   loadPrintSettings,
   MARGIN_PRESETS,
@@ -146,17 +147,45 @@ export function PrintDialog({
   onPrint: (settings: PrintSettings) => Promise<void>;
 }) {
   const t = useT();
-  const [s, setS] = useState<PrintSettings>(loadPrintSettings);
+  const [s, setS] = useState<PrintSettings>(cachedPrintSettings);
   const [busy, setBusy] = useState(false);
   // Dernier champ d'en-tête ou de pied de page utilisé : les variables s'y insèrent.
   const lastField = useRef<{ band: "header" | "footer"; side: keyof Band; el: HTMLInputElement } | null>(null);
 
-  const update = (patch: Partial<PrintSettings>) =>
+  // Les réglages enregistrés (synchronisés) arrivent de la base, sauf si on a déjà commencé à les modifier.
+  const edited = useRef(false);
+  useEffect(() => {
+    let live = true;
+    loadPrintSettings().then(
+      (stored) => live && !edited.current && setS(stored),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Enregistrement groupé pendant la saisie, et forcé à la fermeture de la fenêtre.
+  const pending = useRef<PrintSettings | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const flush = () => {
+    clearTimeout(timer.current);
+    const next = pending.current;
+    pending.current = null;
+    if (next) void savePrintSettings(next).catch(() => undefined);
+  };
+  useEffect(() => flush, []);
+
+  const update = (patch: Partial<PrintSettings>) => {
+    edited.current = true;
     setS((prev) => {
       const next = { ...prev, ...patch };
-      savePrintSettings(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, 500);
       return next;
     });
+  };
   const setBand = (band: "header" | "footer", side: keyof Band, value: string) =>
     update({ [band]: { ...s[band], [side]: value } });
 
@@ -204,7 +233,8 @@ export function PrintDialog({
   const print = async () => {
     setBusy(true);
     try {
-      savePrintSettings(s);
+      pending.current = s;
+      flush();
       onClose();
       await onPrint(s);
     } finally {

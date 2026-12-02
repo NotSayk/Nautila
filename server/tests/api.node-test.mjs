@@ -161,6 +161,22 @@ describe("serveur", () => {
     assert.deepEqual(other.json.changes.map((c) => c.tbl).sort(), ["review_log", "study_log"]);
   });
 
+  it("synchronise les styles de texte et les réglages entre appareils", async () => {
+    const token = await account("reglages");
+    const value = JSON.stringify({ format: "A5", footer: { left: "", center: "{page} / {pages}", right: "" } });
+    const changes = [
+      { tbl: "styles", id: "st1", at: Date.now(), data: { id: "st1", name: "Coloré", config: "{}", is_default: 1, created_at: 1, updated_at: 1 } },
+      { tbl: "settings", id: "print", at: Date.now(), data: { key: "print", value, updated_at: 1 } },
+    ];
+    const push = await call(base, "/api/sync", { body: { since: 0, changes }, token });
+    assert.equal(push.status, 200);
+    assert.ok(push.json.tables.includes("styles") && push.json.tables.includes("settings"));
+    const other = await call(base, "/api/sync", { body: { since: 0, changes: [] }, token });
+    const print = other.json.changes.find((c) => c.tbl === "settings");
+    assert.equal(print.id, "print");
+    assert.equal(print.data.value, value);
+  });
+
   it("isole les jetons MCP et permet de les révoquer", async () => {
     const token = await account("david");
     const { json } = await call(base, "/api/token", { token });

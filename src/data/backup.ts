@@ -22,6 +22,7 @@ export const BACKUP_TABLES = [
   "review_log",
   "study_log",
   "styles",
+  "settings",
 ] as const;
 type Backup = { app: "nautila"; version: 1; exported_at: number; tables: Record<string, Record<string, SqlValue>[]> };
 

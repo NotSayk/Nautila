@@ -1,7 +1,9 @@
 /**
  * Réglages de l'impression et de l'enregistrement en PDF : format du papier, orientation, marges,
- * taille du texte, contenu affiché, en-tête et pied de page. Mémorisés sur l'appareil.
+ * taille du texte, contenu affiché, en-tête et pied de page. Synchronisés entre les appareils.
  */
+
+import { getSetting, setSetting } from "../data/settings";
 
 export const PAPER_FORMATS = {
   A4: [210, 297],
@@ -74,7 +76,7 @@ const ALIASES: Record<string, (typeof BAND_VARIABLES)[number]> = {
   pages: "pages",
 };
 
-const STORAGE_KEY = "nautila.print";
+const LEGACY_KEY = "nautila.print";
 const MAX_BAND = 200;
 
 const num = (v: unknown, min: number, max: number, fallback: number) =>
@@ -117,20 +119,52 @@ export function cleanPrintSettings(raw: unknown): PrintSettings {
   };
 }
 
-export function loadPrintSettings(): PrintSettings {
+/** Clé du réglage synchronisé (table settings, voir src/data/settings.ts). */
+export const PRINT_SETTING = "print";
+
+/** Réglages des versions précédentes, gardés dans ce seul navigateur ; repris une fois puis effacés. */
+function legacySettings(): PrintSettings | null {
   try {
-    return cleanPrintSettings(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
+    const raw = localStorage.getItem(LEGACY_KEY);
+    return raw ? cleanPrintSettings(JSON.parse(raw)) : null;
   } catch {
-    return structuredClone(DEFAULT_PRINT);
+    return null;
+  }
+}
+function dropLegacy() {
+  try {
+    localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    /* rien à effacer */
   }
 }
 
-export function savePrintSettings(settings: PrintSettings) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanPrintSettings(settings)));
-  } catch {
-    /* réglages non mémorisés, sans gravité */
+let cache: PrintSettings | null = null;
+
+/** Derniers réglages connus, pour afficher la fenêtre tout de suite (la base répond ensuite). */
+export function cachedPrintSettings(): PrintSettings {
+  return structuredClone(cache ?? legacySettings() ?? DEFAULT_PRINT);
+}
+
+/** Réglages enregistrés, communs à tous les appareils synchronisés. */
+export async function loadPrintSettings(): Promise<PrintSettings> {
+  const stored = await getSetting(PRINT_SETTING);
+  let settings: PrintSettings;
+  if (stored !== undefined) settings = cleanPrintSettings(stored);
+  else {
+    const old = legacySettings();
+    settings = old ?? structuredClone(DEFAULT_PRINT);
+    if (old) await setSetting(PRINT_SETTING, old);
   }
+  dropLegacy();
+  cache = settings;
+  return structuredClone(settings);
+}
+
+export async function savePrintSettings(settings: PrintSettings): Promise<void> {
+  const clean = cleanPrintSettings(settings);
+  cache = clean;
+  await setSetting(PRINT_SETTING, clean);
 }
 
 export type BandContext = { title: string; path: string; date: string };
