@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { cardStats } from "./data/cards";
 import { createPage, listPages, type PageKind, type PageMeta } from "./data/pages";
 import { listStyles, type TextStyle } from "./data/styles";
+import { DEFAULT_GOAL, loadDailyGoal } from "./data/stats";
 import { translate, type Lang } from "./i18n";
 import { parseRoute, routeHash, type Route } from "./route";
 
@@ -73,6 +74,8 @@ type State = {
   styles: TextStyle[];
   /** Fenêtre des styles : ouverte (avec le style à afficher, ou true). */
   stylesOpen: string | boolean;
+  /** Objectif du jour (cartes à réviser), synchronisé ; rechargé avec les pages. */
+  dailyGoal: number;
   dueCount: number;
   lang: Lang;
   /** Choix de l'utilisateur ; `dark` en est le résultat effectif (le thème système change en direct). */
@@ -114,6 +117,7 @@ export const useStore = create<State>((set, get) => ({
   pages: [],
   styles: [],
   stylesOpen: false,
+  dailyGoal: DEFAULT_GOAL,
   dueCount: 0,
   lang:
     stored("nautila.lang") === "en"
@@ -188,8 +192,12 @@ export const useStore = create<State>((set, get) => ({
     location.hash = routeHash(next[active]);
   },
   refreshPages: async () => {
-    const [pages, styles] = await Promise.all([listPages(), listStyles().catch(() => get().styles)]);
-    set({ pages, styles });
+    const [pages, styles, dailyGoal] = await Promise.all([
+      listPages(),
+      listStyles().catch(() => get().styles),
+      loadDailyGoal().catch(() => get().dailyGoal),
+    ]);
+    set({ pages, styles, dailyGoal });
   },
   refreshDue: async () => set({ dueCount: (await cardStats()).due }),
   newPage: async ({ parentId, kind }) => {

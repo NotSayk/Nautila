@@ -1,4 +1,5 @@
 import { db } from "../db";
+import { getSetting, setSetting } from "./settings";
 
 /** Statistiques d'étude. Les jours sont ceux du fuseau de l'appareil, au format « AAAA-MM-JJ ». */
 
@@ -191,24 +192,42 @@ export const logStudySession = (endsAt: number, courseId: string | null, duratio
     duration,
   ]);
 
-// ---------- Objectif du jour (réglage de l'appareil) ----------
+// ---------- Objectif du jour (synchronisé entre les appareils, voir src/data/settings.ts) ----------
 
-const GOAL_KEY = "nautila.dailyGoal";
+export const GOAL_SETTING = "dailyGoal";
+/** Objectif gardé dans le navigateur par les versions précédentes ; repris une fois puis effacé. */
+const LEGACY_GOAL_KEY = "nautila.dailyGoal";
 export const DEFAULT_GOAL = 20;
 
-export function dailyGoal(): number {
+const clampGoal = (n: number) => Math.max(1, Math.min(999, Math.round(n)));
+const validGoal = (n: unknown): number | null =>
+  typeof n === "number" && Number.isFinite(n) && n >= 1 ? clampGoal(n) : null;
+
+function legacyGoal(): number | null {
   try {
-    const n = Number(localStorage.getItem(GOAL_KEY));
-    return Number.isInteger(n) && n > 0 ? n : DEFAULT_GOAL;
+    const raw = localStorage.getItem(LEGACY_GOAL_KEY);
+    localStorage.removeItem(LEGACY_GOAL_KEY);
+    return raw ? validGoal(Number(raw)) : null;
   } catch {
-    return DEFAULT_GOAL;
+    return null;
   }
 }
 
-export function setDailyGoal(n: number) {
-  try {
-    localStorage.setItem(GOAL_KEY, String(Math.max(1, Math.min(999, Math.round(n)))));
-  } catch {
-    /* réglage non mémorisé, sans gravité */
+/** Nombre de cartes à réviser par jour, commun à tous les appareils synchronisés. */
+export async function loadDailyGoal(): Promise<number> {
+  const stored = validGoal(await getSetting(GOAL_SETTING));
+  const legacy = legacyGoal();
+  if (stored) return stored;
+  if (legacy) {
+    await setSetting(GOAL_SETTING, legacy);
+    return legacy;
   }
+  return DEFAULT_GOAL;
+}
+
+/** Enregistre l'objectif (borné entre 1 et 999) et renvoie la valeur retenue. */
+export async function setDailyGoal(n: number): Promise<number> {
+  const goal = clampGoal(n);
+  await setSetting(GOAL_SETTING, goal);
+  return goal;
 }

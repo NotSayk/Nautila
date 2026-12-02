@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { cardStats } from "../data/cards";
 import { upcomingExams } from "../data/plan";
 import { openExamPlan } from "./study/ExamPlan";
-import { dailyGoal, reviewSummary, setDailyGoal } from "../data/stats";
+import { reviewSummary, setDailyGoal } from "../data/stats";
 import { dayClasses, listEvents, type DayClass } from "../data/events";
 import { listSlots } from "../data/school";
 import { listTasks, type Task } from "../data/tasks";
@@ -16,7 +16,7 @@ type Summary = Awaited<ReturnType<typeof reviewSummary>>;
 /** Série de jours de révision et objectif du jour (nombre de cartes, réglable). */
 function DailyGoal({ summary }: { summary: Summary | null }) {
   const t = useT();
-  const [goal, setGoal] = useState(dailyGoal);
+  const goal = useStore((s) => s.dailyGoal);
   const [editing, setEditing] = useState(false);
   if (!summary) return null;
   const done = summary.reviewedToday;
@@ -58,10 +58,7 @@ function DailyGoal({ summary }: { summary: Summary | null }) {
           onSubmit={(e) => {
             e.preventDefault();
             const value = Number(new FormData(e.currentTarget).get("goal"));
-            if (value > 0) {
-              setDailyGoal(value);
-              setGoal(dailyGoal());
-            }
+            if (value > 0) void setDailyGoal(value).then((dailyGoal) => useStore.setState({ dailyGoal }));
             setEditing(false);
           }}
           onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setEditing(false))}
