@@ -103,7 +103,7 @@ export function IconPicker({
             </label>
           </div>
           <p className="px-1 pb-1 pt-3 text-xs text-faint">{t("iconsTab")}</p>
-          <div className="grid h-60 grid-cols-9 content-start overflow-x-hidden overflow-y-auto">
+          <div className="grid grid-cols-9 content-start pb-1">
             {Object.entries(GLYPHS).map(([name, Icon]) => {
               const current = !page.icon && page.icon_glyph === name;
               return (

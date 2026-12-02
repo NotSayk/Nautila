@@ -46,6 +46,24 @@ async function printInFrame(html: string) {
   win.print();
 }
 
+/** Blocs `@page { … }` d'une feuille de style (accolades imbriquées comprises). */
+export function pageRules(css: string): string {
+  const out: string[] = [];
+  for (let at = css.indexOf("@page"); at >= 0; at = css.indexOf("@page", at + 1)) {
+    const open = css.indexOf("{", at);
+    if (open < 0) break;
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end++) {
+      if (css[end] === "{") depth++;
+      else if (css[end] === "}" && --depth === 0) break;
+    }
+    out.push(css.slice(at, end + 1));
+    at = end;
+  }
+  return out.join("\n");
+}
+
 /** Repli : le document est ajouté à la page (dans une racine fantôme, pour isoler ses styles). */
 async function printInPage(html: string) {
   document.querySelector(".print-export")?.remove();
@@ -56,10 +74,15 @@ async function printInPage(html: string) {
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${css}</style>${parsed.body.innerHTML}`;
   document.body.appendChild(host);
+  // Les règles @page (format, marges, en-tête) sont ignorées dans une racine fantôme : elles vont dans la page.
+  const pageStyle = document.createElement("style");
+  pageStyle.textContent = pageRules(css);
+  document.head.appendChild(pageStyle);
   document.documentElement.classList.add("printing-export");
   const done = () => {
     document.documentElement.classList.remove("printing-export");
     host.remove();
+    pageStyle.remove();
   };
   window.addEventListener("afterprint", done, { once: true });
   // L'impression native ne signale pas toujours sa fin : retour dans l'application = terminé.

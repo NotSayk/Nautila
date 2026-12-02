@@ -59,7 +59,9 @@ import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle,
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
 import { IconPicker } from "./IconPicker";
-import { pageStyle, styleCss, styleScope } from "../data/styles";
+import { EXPORT_SELECTORS, pageStyle, styleCss, styleScope } from "../data/styles";
+import { printCss, type BandContext, type PrintSettings } from "../export/printSettings";
+import { PrintDialog } from "./PrintDialog";
 import { moveToTrash } from "./actions";
 import { HistoryDialog } from "./HistoryDialog";
 import { ShareDialog } from "./ShareDialog";
@@ -127,6 +129,8 @@ export function PageView({ id }: { id: string }) {
 
   const [doc, setDoc] = useState<{ ydoc: string | null; rev: number } | undefined>();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const iconRef = useRef<HTMLButtonElement>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
@@ -217,8 +221,21 @@ export function PageView({ id }: { id: string }) {
   const fileName = (ext: string) => `${(title || t("untitled")).replace(/[\\/:*?"<>|]/g, "-")}.${ext}`;
   const exportFailed = () => useStore.setState({ toast: { message: t("exportFailed") } });
 
-  /** Page en document HTML autonome (fichiers intégrés, styles compris). */
-  const standaloneHtml = async () => {
+  /** Variables des en-têtes et pieds de page imprimés. */
+  const bandContext = (): BandContext => ({
+    title: title || t("untitled"),
+    path: trail
+      .slice(0, -1)
+      .map((p) => p.title || t("untitled"))
+      .join(" › "),
+    date: new Intl.DateTimeFormat(lang, { day: "numeric", month: "long", year: "numeric" }).format(Date.now()),
+  });
+
+  /**
+   * Page en document HTML autonome (fichiers intégrés, styles compris). Avec des réglages d'impression,
+   * le document porte aussi le format du papier, les marges, l'en-tête et le pied de page.
+   */
+  const standaloneHtml = async (print?: PrintSettings) => {
     const current = editor.current;
     if (!current) throw new Error("editor not ready");
     const blocks = current.blocks() as ExportBlock[];
@@ -230,13 +247,21 @@ export function PageView({ id }: { id: string }) {
     const meta = {
       title,
       icon: page.icon,
+      // Icône dessinée : reprise telle qu'affichée en haut de la page.
+      iconSvg: page.icon ? null : (iconRef.current?.querySelector("svg")?.outerHTML ?? null),
       tags,
       font: page.font,
       small: !!page.small_text,
       wide: !!page.full_width,
       cover: page.cover,
     };
-    return renderPageHtml(meta, blocks, sources, t, lang);
+    const css = [
+      textStyle && (print?.applyStyle ?? true) ? styleCss(textStyle.config, "html", EXPORT_SELECTORS, true) : "",
+      print ? printCss(print, bandContext()) : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return renderPageHtml(meta, blocks, sources, t, lang, css);
   };
 
   const exportHtml = async () => {
@@ -248,10 +273,10 @@ export function PageView({ id }: { id: string }) {
   };
 
   // Le PDF est le même document que l'export HTML, imprimé sans l'interface de l'application.
-  const exportPdf = async () => {
+  const exportPdf = async (settings: PrintSettings) => {
     let html: string;
     try {
-      html = await standaloneHtml();
+      html = await standaloneHtml(settings);
     } catch {
       window.print();
       return;
@@ -413,7 +438,7 @@ export function PageView({ id }: { id: string }) {
                     ? []
                     : [
                         { icon: <CodeXml size={16} />, label: t("exportHtml"), onClick: exportHtml },
-                        { icon: <Printer size={16} />, label: t("print"), onClick: exportPdf },
+                        { icon: <Printer size={16} />, label: t("print"), onClick: () => setPrintOpen(true) },
                         "separator" as const,
                         { icon: <History size={16} />, label: t("history"), onClick: () => setHistoryOpen(true) },
                         {
@@ -525,6 +550,7 @@ export function PageView({ id }: { id: string }) {
         <div className={`group px-(--page-pad) ${page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
           {hasIcon && (
             <button
+              ref={iconRef}
               aria-label={t("addIcon")}
               disabled={!!page.locked}
               onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
@@ -703,6 +729,15 @@ export function PageView({ id }: { id: string }) {
             role={share.role}
             getDoc={() => editor.current?.docState() ?? null}
             onClose={() => setShareOpen(false)}
+          />
+        )}
+        {printOpen && (
+          <PrintDialog
+            ctx={bandContext()}
+            title={title || t("untitled")}
+            hasStyle={!!textStyle}
+            onClose={() => setPrintOpen(false)}
+            onPrint={exportPdf}
           />
         )}
         {historyOpen && (

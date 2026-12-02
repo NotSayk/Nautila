@@ -119,6 +119,16 @@ export const PREVIEW_SELECTORS: Record<StyleElement, string[]> = {
   quote: [".sp-quote"],
 };
 
+/** Sélecteurs du document exporté (HTML autonome, impression et PDF ; voir src/export/html.ts). */
+export const EXPORT_SELECTORS: Record<StyleElement, string[]> = {
+  title: [".page h1.title"],
+  h1: [".page .h1"],
+  h2: [".page .h2"],
+  h3: [".page .h3"],
+  body: [".page"],
+  quote: [".page blockquote"],
+};
+
 /** BlockNote règle la taille des titres par la variable `--level` : elle est redéfinie avec la taille choisie. */
 const isHeading = (el: StyleElement) => el === "h1" || el === "h2" || el === "h3";
 
@@ -126,7 +136,13 @@ const isHeading = (el: StyleElement) => el === "h1" || el === "h2" || el === "h3
  * Feuille de style d'un style de texte, limitée à `scope` (un sélecteur de classe).
  * Toutes les valeurs passent par cleanConfig : rien d'autre que des couleurs, des tailles et des polices connues.
  */
-export function styleCss(config: StyleConfig, scope: string, selectors = EDITOR_SELECTORS): string {
+export function styleCss(
+  config: StyleConfig,
+  scope: string,
+  selectors = EDITOR_SELECTORS,
+  /** Pour l'export, où la police de la page est écrite dans un attribut style. */
+  important = false,
+): string {
   const clean = cleanConfig(config);
   const rules: string[] = [];
   for (const el of STYLE_ELEMENTS) {
@@ -141,7 +157,7 @@ export function styleCss(config: StyleConfig, scope: string, selectors = EDITOR_
         el === "quote" ? "padding-right: 8px" : "padding-inline: 6px",
       );
     if (s.font) decl.push(`font-family: ${STYLE_FONTS[s.font]}`);
-    if (s.size) decl.push(isHeading(el) ? `--level: ${s.size}px; font-size: ${s.size}px` : `font-size: ${s.size}px`);
+    if (s.size) decl.push(...(isHeading(el) ? [`--level: ${s.size}px`] : []), `font-size: ${s.size}px`);
     if (s.bold !== undefined) decl.push(`font-weight: ${s.bold ? 700 : 400}`);
     if (s.italic !== undefined) decl.push(`font-style: ${s.italic ? "italic" : "normal"}`);
     if (s.underline)
@@ -149,7 +165,7 @@ export function styleCss(config: StyleConfig, scope: string, selectors = EDITOR_
     if (s.uppercase) decl.push("text-transform: uppercase", "letter-spacing: 0.03em");
     if (decl.length === 0) continue;
     const sel = selectors[el].map((x) => `${scope} ${x}`).join(", ");
-    rules.push(`${sel} { ${decl.join("; ")}; }`);
+    rules.push(`${sel} { ${decl.map((d) => (important ? `${d} !important` : d)).join("; ")}; }`);
   }
   return rules.join("\n");
 }

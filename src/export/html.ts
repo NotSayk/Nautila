@@ -37,6 +37,11 @@ export type ExportSources = {
 export type ExportPage = {
   title: string;
   icon: string | null;
+  /**
+   * Icône dessinée (sans emoji) : balisage SVG produit par l'application elle-même (voir PageIcon),
+   * jamais une saisie ; il est inséré tel quel.
+   */
+  iconSvg?: string | null;
   tags: string[];
   font: PageFont;
   small: boolean;
@@ -715,6 +720,8 @@ export function renderPageHtml(
   sources: ExportSources,
   t: Translate,
   lang: Lang,
+  /** Feuille de style ajoutée après celle de l'export (style de texte, réglages d'impression). */
+  extraCss = "",
 ): string {
   const title = page.title.trim() || t("untitled");
   const cover = renderCover(page.cover, sources);
@@ -729,11 +736,11 @@ export function renderPageHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Nautila">
 <title>${escapeHtml(title)}</title>
-<style>${EXPORT_CSS}</style>
+<style>${EXPORT_CSS}</style>${extraCss ? `<style>${extraCss.replace(/<\/style/gi, "<\\/style")}</style>` : ""}
 </head>
 <body>
 ${cover}<main class="${classes}" style="font-family:${escapeHtml(FONTS[page.font] ?? FONTS.sans)}">
-<header>${page.icon ? `<div class="page-icon">${escapeHtml(page.icon)}</div>` : ""}<h1 class="title">${escapeHtml(title)}</h1>${tags}</header>
+<header>${page.icon ? `<div class="page-icon">${escapeHtml(page.icon)}</div>` : page.iconSvg ? `<div class="page-icon">${page.iconSvg}</div>` : ""}<h1 class="title">${escapeHtml(title)}</h1>${tags}</header>
 ${renderBlocksHtml(blocks, sources, t)}
 </main>
 </body>
