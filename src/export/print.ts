@@ -15,18 +15,49 @@ let frame: HTMLIFrameElement | null = null;
  */
 export const needsPagination = (userAgent = navigator.userAgent) => /firefox\//i.test(userAgent);
 
-/** Document à imprimer, avec Paged.js chargé dans son en-tête ; il signale la fin du découpage. */
-export function withPagination(html: string, scriptUrl: string): string {
-  const scripts = `<script>window.PagedConfig={auto:true,after:function(){window.__ntPaged=true}};</script><script src="${scriptUrl.replace(/"/g, "%22")}"></script>`;
-  const at = html.search(/<\/head>/i);
-  return at < 0 ? scripts + html : html.slice(0, at) + scripts + html.slice(at);
+/**
+ * Charge Paged.js dans le document du cadre, par un élément ajouté au DOM. Le cadre est un
+ * about:blank rempli par document.write : Firefox y applique la politique de sécurité de
+ * l'application (scripts du site seulement) comme dans la page, alors qu'il refuse tout script
+ * dans un cadre srcdoc.
+ */
+function loadScript(doc: Document, src: string) {
+  return new Promise<boolean>((resolve) => {
+    const script = doc.createElement("script");
+    script.src = src;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    doc.head.appendChild(script);
+  });
 }
 
-/** Attend la fin du découpage en pages (30 s au plus : l'impression se fait alors sans). */
+/** Ce que Paged.js expose dans la fenêtre du cadre (window.PagedPolyfill). */
+type PagedPreviewer = { on(event: "rendered", listener: () => void): void; chunker?: { rendered?: boolean } };
+
+/**
+ * Attend la fin du découpage en pages, suivi depuis l'application. Paged.js absent (fichier non
+ * chargé) : impression directe, sans en-tête ni pied de page plutôt que rien.
+ */
 async function paginated(win: Window) {
-  const started = Date.now();
-  while (!(win as Window & { __ntPaged?: boolean }).__ntPaged && Date.now() - started < 30_000)
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  const previewer = (win as Window & { PagedPolyfill?: PagedPreviewer }).PagedPolyfill;
+  if (!previewer || typeof previewer.on !== "function") return;
+  await new Promise<void>((resolve) => {
+    let finished = false;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      clearInterval(poll);
+      clearTimeout(limit);
+      // Laisse les derniers réglages (compteurs de pages) s'appliquer.
+      setTimeout(resolve, 150);
+    };
+    previewer.on("rendered", done);
+    // Le découpage a pu finir avant qu'on l'écoute.
+    poll = setInterval(() => previewer.chunker?.rendered && done(), 250);
+    limit = setTimeout(done, 60_000);
+  });
 }
 
 /** Attend les images (décodées) et les polices d'un document, quelques secondes au plus. */
@@ -48,25 +79,33 @@ async function printInFrame(html: string) {
   f.setAttribute("aria-hidden", "true");
   f.tabIndex = -1;
   const paged = needsPagination();
-  if (paged) html = withPagination(html, new URL(pagedUrl, location.href).href);
   // Hors de la vue mais rendu : un cadre masqué (display: none) ne s'imprime pas. Pour le découpage
   // en pages, le cadre a une vraie taille (en dehors de l'écran) : les mesures en dépendent.
   f.style.cssText = paged
     ? "position:fixed;left:-20000px;top:0;width:1200px;height:900px;border:0;opacity:0;pointer-events:none"
     : "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("print frame timeout")), 20_000);
-    f.onload = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    f.srcdoc = html;
+  if (paged) {
     document.body.appendChild(f);
-  });
+    const doc = f.contentDocument;
+    if (!doc) throw new Error("print frame unavailable");
+    doc.open();
+    doc.write(html);
+    doc.close();
+  } else
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("print frame timeout")), 20_000);
+      f.onload = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      f.srcdoc = html;
+      document.body.appendChild(f);
+    });
   const win = f.contentWindow;
   if (!win) throw new Error("print frame unavailable");
   await ready(win.document);
-  if (paged) await paginated(win);
+  // Paged.js non chargé : impression directe, sans en-tête ni pied de page plutôt que rien.
+  if (paged && (await loadScript(win.document, new URL(pagedUrl, location.href).href))) await paginated(win);
   win.addEventListener("afterprint", () => setTimeout(() => f === frame && (f.remove(), (frame = null)), 1000), {
     once: true,
   });

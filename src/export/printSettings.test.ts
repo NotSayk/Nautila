@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsPagination, pageRules, withPagination } from "./print";
+import { needsPagination, pageRules } from "./print";
 import {
   bandContent,
   bandParts,
@@ -135,16 +135,6 @@ describe("impression sous Firefox", () => {
     expect(needsPagination("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")).toBe(true);
     expect(needsPagination("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36")).toBe(
       false,
-    );
-  });
-
-  it("charge Paged.js dans l'en-tête du document, avant le contenu", () => {
-    const html = withPagination("<html><head><style>p{}</style></head><body>x</body></html>", "/assets/paged.js");
-    expect(html).toMatch(
-      /<style>p\{\}<\/style><script>window\.PagedConfig=.*<script src="\/assets\/paged\.js"><\/script><\/head>/,
-    );
-    expect(withPagination("<p>x</p>", 'a"b')).toBe(
-      '<script>window.PagedConfig={auto:true,after:function(){window.__ntPaged=true}};</script><script src="a%22b"></script><p>x</p>',
     );
   });
 });
