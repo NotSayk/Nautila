@@ -152,6 +152,7 @@ export function markdownBlocks(
         case "bibliography":
           return [{ id: b.id, type: "bibliography" }];
         case "toc":
+        case "figures":
         case "sketch":
         case "audioNote":
           return [];

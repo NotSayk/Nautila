@@ -27,6 +27,7 @@ import {
   RectangleVertical,
   SeparatorHorizontal,
   Superscript,
+  Images,
   ListTree,
   Mic,
   PenLine,
@@ -553,6 +554,14 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       group: t("groupLayout"),
       icon: <ListTree size={18} />,
       onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "toc" }),
+    },
+    {
+      title: t("figureList"),
+      subtext: t("figureListSub"),
+      aliases: ["figures", "table des figures", "illustrations", "images", "lof"],
+      group: t("groupLayout"),
+      icon: <Images size={18} />,
+      onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "figures" }),
     },
     {
       title: t("syncedBlock"),

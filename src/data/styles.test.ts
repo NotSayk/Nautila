@@ -84,6 +84,15 @@ describe("styleCss", () => {
       '.scope .page figure.image figcaption::before { content: "Fig\\"\\7d  body\\7b x" " " counter(nt-fig) " : "',
     );
     expect(css).toMatch(/\.scope \.page \{ background-color: #fffbeb; background-image: linear-gradient/);
+    // Table des figures : mêmes numéros, compteur propre remis à zéro dans la liste.
+    expect(css).toContain(".scope .page .toc { counter-reset: nt-lof; }");
+    expect(css).toContain(".scope .page .toc a[data-figure] { counter-increment: nt-lof; }");
+    expect(css).toContain(
+      '.scope .page .toc a[data-figure]::before { content: "Fig\\"\\7d  body\\7b x" " " counter(nt-lof) " : "; }',
+    );
+    const both = styleCss({ figures: { label: "Figure" }, numbering: { h1: "decimal" } }, ".s", EXPORT_SELECTORS);
+    expect(both).toContain(".s .page .toc { counter-reset: nt-toc1 nt-toc2 nt-toc3 nt-lof; }");
+    expect(both).not.toContain("counter-reset: nt-lof;");
     expect(css).toContain("print-color-adjust: exact");
   });
 

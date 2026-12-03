@@ -303,6 +303,9 @@ const PAPER_CSS: Record<PaperPattern, { image: string[]; size: string[] }> = {
   },
 };
 
+/** Conteneur des entrées du sommaire (et de la table des figures). */
+const tocList = (entry: string) => entry.replace(/ (button|a|span)$/, "");
+
 /**
  * Numéro d'un titre de niveau `n` selon la numérotation choisie ; null s'il n'est pas numéroté.
  * `counter` : préfixe des compteurs (ceux du sommaire sont distincts de ceux des titres).
@@ -395,8 +398,7 @@ export function styleCss(
     // Le sommaire reprend les mêmes numéros, avec ses propres compteurs (il peut être placé n'importe
     // où). Des noms distincts : une remise à zéro de ceux des titres en créerait de nouveaux, que les
     // titres placés après le sommaire reprendraient (notamment dans le PDF découpé par Paged.js).
-    const toc = (x: string) => x.replace(/ (button|a|span)$/, "");
-    rule(targets.tocEntries.map(toc), ["counter-reset: nt-toc1 nt-toc2 nt-toc3"]);
+    rule(targets.tocEntries.map(tocList), [`counter-reset: nt-toc1 nt-toc2 nt-toc3${clean.figures ? " nt-lof" : ""}`]);
     for (const n of [1, 2, 3] as const) {
       const below = [2, 3].filter((m) => m > n).map((m) => `nt-toc${m} 0`);
       const entries = targets.tocEntries.map((x) => `${x}[data-level="${n}"]`);
@@ -407,6 +409,14 @@ export function styleCss(
   }
   if (clean.figures) {
     rule(targets.captions, ["counter-increment: nt-fig"]);
+    // Table des figures : mêmes numéros que sous les images, avec son propre compteur.
+    if (!numbering) rule(targets.tocEntries.map(tocList), ["counter-reset: nt-lof"]);
+    const entries = targets.tocEntries.map((x) => `${x}[data-figure]`);
+    rule(entries, ["counter-increment: nt-lof"]);
+    const lofLabel = clean.figures.label.trim();
+    rules.push(
+      `${sel(entries.map((x) => `${x}::before`))} { content: ${lofLabel ? `${cssString(lofLabel)} " " ` : ""}counter(nt-lof) " : "; }`,
+    );
     const label = clean.figures.label.trim();
     rules.push(
       `${sel(targets.captions.map((x) => `${x}::before`))} { content: ${label ? `${cssString(label)} " " ` : ""}counter(nt-fig) " : "; font-weight: 600; }`,

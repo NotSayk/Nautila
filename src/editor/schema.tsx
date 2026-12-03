@@ -271,6 +271,65 @@ function collectHeadings(blocks: any[], out: Heading[] = []): Heading[] {
   return out;
 }
 
+type Figure = { id: string; caption: string };
+
+/** Images légendées, dans l'ordre du texte : celles dont la légende est numérotée (Figure 1, 2…). */
+export function collectFigures(blocks: any[], out: Figure[] = []): Figure[] {
+  for (const b of blocks) {
+    // Même condition que l'affichage de la légende sous l'image.
+    if (b.type === "image" && b.props?.url && b.props?.caption)
+      out.push({ id: b.id, caption: String(b.props.caption) });
+    if (b.children?.length) collectFigures(b.children, out);
+  }
+  return out;
+}
+
+const scrollToBlock = (id: string) =>
+  document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+/**
+ * Table des figures : les images légendées, numérotées comme sous l'image quand le style de la page
+ * numérote les légendes. Même présentation que le sommaire (pointillés et numéros de page sur les
+ * feuilles A4).
+ */
+const FigureList = createReactBlockSpec(
+  { type: "figures", propSchema: {}, content: "none" },
+  {
+    render: ({ editor }) => {
+      const t = useT();
+      const [figures, setFigures] = useState<Figure[]>(() => collectFigures(editor.document));
+      useEffect(() => {
+        const refresh = () =>
+          setFigures((prev) => {
+            const next = collectFigures(editor.document);
+            return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+          });
+        refresh();
+        return editor.onChange(refresh);
+      }, [editor]);
+      return (
+        <nav className="toc lof" contentEditable={false} aria-label={t("figureList")}>
+          {figures.length === 0 && <span className="math-empty">{t("figureListEmpty")}</span>}
+          {figures.map((f) => (
+            <button
+              key={f.id}
+              data-figure=""
+              data-heading={f.id}
+              style={{ paddingLeft: 6 }}
+              onClick={() => scrollToBlock(f.id)}
+            >
+              <span className="toc-text">{f.caption}</span>
+              <span className="toc-leader" aria-hidden />
+              <span className="toc-page" />
+            </button>
+          ))}
+        </nav>
+      );
+    },
+    toExternalHTML: () => <p />,
+  },
+);
+
 const TableOfContents = createReactBlockSpec(
   { type: "toc", propSchema: {}, content: "none" },
   {
@@ -344,6 +403,7 @@ export const schema = withMultiColumn(
       flashcard: Flashcard(),
       callout: Callout(),
       toc: TableOfContents(),
+      figures: FigureList(),
       audioNote: AudioNote(),
       pdf: PdfBlock(),
       sketch: Sketch(),

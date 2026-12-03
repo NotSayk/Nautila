@@ -256,8 +256,8 @@ describe("renderPageHtml", () => {
   it("intègre images et audio en data:, et décrit les fichiers joints", () => {
     expect(html).toContain(`<img src="data:image/png;base64,${PNG}" alt="Légende" style="width:300px">`);
     expect(html).toContain("<figcaption>Légende</figcaption>");
-    // Habillage : l'image flotte, le texte l'entoure.
-    expect(html).toContain('<figure class="image center float-left">');
+    // Habillage : l'image flotte, le texte l'entoure (ancre pour la table des figures : elle a une légende).
+    expect(html).toMatch(/<figure id="[^"]+" class="image center float-left">/);
     expect(html).toContain('<audio controls preload="metadata" src="data:audio/webm;base64,AAAA">');
     expect(html).toContain("Enregistrement audio");
     expect(html).toContain('href="data:application/msword;base64,AAAA" download="plan.docx"');
@@ -350,6 +350,27 @@ describe("renderPageHtml", () => {
     expect(body).toContain('<span class="toc-text">Un</span><span class="toc-leader"></span><span class="toc-page">1</span>');
     expect(body).toContain('<span class="toc-page">4</span>');
     expect(renderBlocksHtml(blocks, emptySources(), t)).not.toContain("toc-page");
+  });
+
+  it("liste les images légendées dans la table des figures, avec ancres et pages", () => {
+    const PNG_URL = "data:image/png;base64,AAAA";
+    const blocks: ExportBlock[] = [
+      { id: "lof", type: "figures" },
+      { id: "i1", type: "image", props: { url: PNG_URL, caption: "Vue <A>" } },
+      { id: "i2", type: "image", props: { url: PNG_URL, caption: "  " } },
+      { id: "i3", type: "image", props: { url: "", caption: "Sans image" } },
+      { id: "i4", type: "image", props: { url: PNG_URL, caption: "Coupe" } },
+    ];
+    const body = renderBlocksHtml(blocks, { ...emptySources(), tocPages: { i1: 2 } }, t);
+    expect(body).toContain('<nav class="toc lof"');
+    expect(body).toContain(
+      `<a href="#${anchorId("i1")}" data-figure=""><span class="toc-text">Vue &lt;A&gt;</span><span class="toc-leader"></span><span class="toc-page">2</span></a>`,
+    );
+    expect(body).toContain(`<a href="#${anchorId("i4")}" data-figure=""><span class="toc-text">Coupe</span></a>`);
+    expect(body).not.toContain("Sans image</span>");
+    expect(body.match(/data-figure/g)).toHaveLength(2);
+    expect(body).toContain(`<figure id="${anchorId("i1")}" class="image">`);
+    expect(renderBlocksHtml([{ id: "lof", type: "figures" }], emptySources(), t)).not.toContain("lof");
   });
 
   it("garde la police et la taille choisies sur un morceau de texte, valeurs vérifiées", () => {

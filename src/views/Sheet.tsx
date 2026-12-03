@@ -457,10 +457,13 @@ export function SheetStage({
         }
       }
       setSpacers(text);
-      // Sommaire : numéro de la feuille de chaque titre (celle du bloc de premier niveau qui le contient).
+      // Sommaire et table des figures : numéro de la feuille de chaque titre et de chaque image (celle
+      // du bloc de premier niveau qui le contient).
       const pageOf = new Map(pagination.placements.map((p) => [p.id, p.page]));
       const headingPages: Record<string, number> = {};
-      for (const h of el.querySelectorAll<HTMLElement>('.bn-block-content[data-content-type="heading"]')) {
+      for (const h of el.querySelectorAll<HTMLElement>(
+        '.bn-block-content[data-content-type="heading"], .bn-block-content[data-content-type="image"]',
+      )) {
         const own = h.closest<HTMLElement>(".bn-block-outer");
         let top = own;
         for (let up = top?.parentElement?.closest<HTMLElement>(".bn-block-outer"); up; up = up.parentElement?.closest<HTMLElement>(".bn-block-outer"))

@@ -123,6 +123,8 @@ type Ctx = {
   /** Blocs synchronisés en cours de rendu (garde contre un contenu qui s'inclurait lui-même). */
   syncing: Set<string>;
   headings: Heading[];
+  /** Images légendées, pour la table des figures. */
+  figures: { id: string; caption: string }[];
   cited: Reference[];
   /** Notes de bas de page rencontrées, dans l'ordre (rendues en fin de document). */
   notes: string[];
@@ -302,6 +304,16 @@ function collectHeadings(blocks: ExportBlock[], sources: ExportSources): Heading
   return out;
 }
 
+/** Images légendées (et affichées), dans l'ordre : celles que numérote le style de la page. */
+function collectFigures(blocks: ExportBlock[], sources: ExportSources): { id: string; caption: string }[] {
+  const out: { id: string; caption: string }[] = [];
+  walk(blocks, sources, (b) => {
+    const text = String(b.props?.caption ?? "").trim();
+    if (b.type === "image" && text && mediaUrl(b, sources)) out.push({ id: b.id, caption: text });
+  });
+  return out;
+}
+
 function citedRefs(blocks: ExportBlock[], sources: ExportSources): Reference[] {
   const keys = new Set<string>();
   const scan = (content: unknown) => {
@@ -409,7 +421,8 @@ function renderImage(b: ExportBlock, ctx: Ctx): string {
   const align = b.props?.textAlignment;
   const name = String(b.props?.name ?? "");
   const float = b.props?.float === "left" || b.props?.float === "right" ? ` float-${b.props.float}` : "";
-  return `<figure class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
+  const id = caption(b) ? ` id="${anchorId(b.id)}"` : "";
+  return `<figure${id} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
 }
 
 /** Audio ou vidéo : le lecteur à l'écran, le nom du fichier à l'impression. */
@@ -555,6 +568,18 @@ function renderToc(ctx: Ctx): string {
   return `<nav class="toc" aria-label="${escapeHtml(ctx.t("toc"))}">${links}</nav>`;
 }
 
+function renderFigures(ctx: Ctx): string {
+  if (ctx.figures.length === 0) return "";
+  const links = ctx.figures
+    .map((f) => {
+      const n = ctx.sources.tocPages?.[f.id];
+      const page = Number.isInteger(n) ? `<span class="toc-leader"></span><span class="toc-page">${n}</span>` : "";
+      return `<a href="#${anchorId(f.id)}" data-figure=""><span class="toc-text">${escapeHtml(f.caption)}</span>${page}</a>`;
+    })
+    .join("");
+  return `<nav class="toc lof" aria-label="${escapeHtml(ctx.t("figureList"))}">${links}</nav>`;
+}
+
 function renderBibliography(ctx: Ctx): string {
   if (ctx.cited.length === 0) return "";
   const items = ctx.cited
@@ -668,6 +693,8 @@ function renderBlock(b: ExportBlock, ctx: Ctx): string {
     }
     case "toc":
       return renderToc(ctx);
+    case "figures":
+      return renderFigures(ctx);
     case "bibliography":
       return renderBibliography(ctx);
     case "databaseEmbed":
@@ -732,6 +759,7 @@ export function renderBlocksHtml(blocks: ExportBlock[], sources: ExportSources, 
     equation: 1,
     syncing: new Set(),
     headings: collectHeadings(blocks, sources),
+    figures: collectFigures(blocks, sources),
     cited: citedRefs(blocks, sources),
     notes: [],
   };

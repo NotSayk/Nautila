@@ -7,7 +7,8 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 
 **Éditeur**
 - Blocs : titres, listes, cases à cocher, citations, tableaux, images, fichiers, blocs repliables.
-- Encadrés, sommaire automatique, colonnes, code avec coloration syntaxique.
+- Encadrés, sommaire automatique, table des figures (`/table des figures` : images légendées, numérotées
+  comme sous l'image), colonnes, code avec coloration syntaxique.
 - Formules LaTeX en bloc et dans le texte, croquis à main levée, enregistrement audio.
 - PDF lisible dans la page, avec surlignage (un clic pour retirer, Ctrl+Z pour annuler) et citation des extraits dans la note.
 - Commandes `/`, raccourcis Markdown, couleurs, glisser-déposer des blocs.
@@ -47,8 +48,8 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
   - réglages propres à la page (menu « … ») : titre et icône sur la première feuille (masqués par
     défaut, ils restent au-dessus des feuilles), page de garde sans en-tête ni pied, premier numéro de
     page, marges tirées avec les règles ;
-  - le sommaire donne le numéro de la feuille de chaque titre, précédé de pointillés, à l'écran comme
-    dans le PDF.
+  - le sommaire et la table des figures donnent le numéro de la feuille de chaque titre et de chaque
+    image, précédé de pointillés, à l'écran comme dans le PDF.
 - Styles de texte enregistrés : couleur, police (dont Helvetica Neue et Verdana), taille, gras, italique,
   souligné, majuscules et fond pour le titre, les titres 1 à 3, les paragraphes, les citations, le
   sommaire (avec ou sans pointillés et numéros de page), les légendes des images (alignées à gauche, au
