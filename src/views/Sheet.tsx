@@ -177,6 +177,9 @@ const EMPTY: Layout = {
   notes: new Map(),
 };
 
+/** Demande à la vue des feuilles de tourner la feuille affichée (menu « … » de la page). */
+export const ROTATE_SHEET_EVENT = "nautila:rotate-sheet";
+
 /**
  * Page affichée en feuilles A4 : le titre (s'il est affiché) et l'éditeur forment un seul flux ; chaque
  * bloc est déplacé vers la feuille et la colonne où il tombe, un long paragraphe est coupé entre deux
@@ -571,6 +574,14 @@ export function SheetStage({
       setZoom("width");
     }
   };
+  // « Tourner seulement la feuille affichée », depuis le menu « … » de la page.
+  const rotateCurrent = useRef(() => {});
+  rotateCurrent.current = () => void act("rotate");
+  useEffect(() => {
+    const rotate = () => rotateCurrent.current();
+    window.addEventListener(ROTATE_SHEET_EVENT, rotate);
+    return () => window.removeEventListener(ROTATE_SHEET_EVENT, rotate);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current(e);
     window.addEventListener("keydown", onKey);
@@ -670,6 +681,12 @@ export function SheetStage({
         </label>
         <IconButton label={t("sheetNext")} onClick={() => goTo(current + 1)} disabled={current >= sheetCount - 1}>
           <ChevronDown size={16} />
+        </IconButton>
+        <IconButton
+          label={t(isLandscape(current) ? "sheetRotatePortrait" : "sheetRotateLandscape")}
+          onClick={() => void act("rotate")}
+        >
+          <RotateCw size={16} />
         </IconButton>
         <Menu
           label={t("sheetMenu")}

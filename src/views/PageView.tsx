@@ -22,6 +22,7 @@ import {
   Plus,
   RectangleHorizontal,
   RectangleVertical,
+  RotateCw,
   Rows2,
   Columns2,
   Type,
@@ -92,7 +93,7 @@ import {
   type BandContext,
   type PrintSettings,
 } from "../export/printSettings";
-import { SheetStage, storeColumns, storedColumns } from "./Sheet";
+import { ROTATE_SHEET_EVENT, SheetStage, storeColumns, storedColumns } from "./Sheet";
 import { PrintDialog } from "./PrintDialog";
 import { moveToTrash } from "./actions";
 import { HistoryDialog } from "./HistoryDialog";
@@ -661,18 +662,23 @@ export function PageView({ id }: { id: string }) {
                         },
                         {
                           icon: <RectangleVertical size={16} />,
-                          label: t("sheetPortrait"),
+                          label: t("sheetAllPortrait"),
                           checked: sheet === "a4",
                           onClick: () => saveMeta({ layout: "a4" }),
                         },
                         {
                           icon: <RectangleHorizontal size={16} />,
-                          label: t("sheetLandscape"),
+                          label: t("sheetAllLandscape"),
                           checked: sheet === "a4-landscape",
                           onClick: () => saveMeta({ layout: "a4-landscape" }),
                         },
                         ...(sheet
                           ? [
+                              {
+                                icon: <RotateCw size={16} />,
+                                label: t("sheetRotateCurrent"),
+                                onClick: () => window.dispatchEvent(new Event(ROTATE_SHEET_EVENT)),
+                              },
                               {
                                 icon: <Rows2 size={16} />,
                                 label: t("sheetOneColumn"),
