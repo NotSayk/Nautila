@@ -897,3 +897,23 @@ body.resizing-sidebar {
 .synced .bn-editor {
   padding-inline: 0;
 }
+
+/* --- Feuilles A4 (voir src/views/Sheet.tsx) --- */
+.sheet-flow .bn-container,
+.sheet-flow .bn-editor {
+  background: transparent;
+}
+/* Taille du texte de l'impression, pour que les feuilles ressemblent au PDF. */
+.sheet-flow .bn-editor {
+  font-size: var(--sheet-font);
+}
+/* Zone « cliquer pour écrire à la fin » : remplacée par un clic sur la feuille. */
+.sheet-flow .editor-tail {
+  display: none;
+}
+@media print {
+  .sheet-view {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+}

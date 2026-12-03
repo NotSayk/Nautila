@@ -294,6 +294,10 @@ const MIGRATIONS: string[][] = [
     )`,
     ...syncTriggers(["settings"]),
   ],
+  [
+    // --- Feuilles A4 : null pour une page libre, « a4 » ou « a4-landscape » (voir src/views/Sheet.tsx). ---
+    `ALTER TABLE pages ADD COLUMN layout TEXT`,
+  ],
 ];
 
 /** Erreurs d'une migration déjà (en partie) appliquée par une ancienne version de l'application. */

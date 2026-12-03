@@ -113,6 +113,8 @@ export type PageEditorHandle = {
   readDoc: (ydoc: string) => unknown[];
   /** Place le curseur au début du contenu. */
   focus: () => void;
+  /** Place le curseur à la fin du contenu (une ligne vide est ajoutée après un bloc non textuel). */
+  focusEnd: () => void;
   /** Texte brut de la page. */
   bodyText: () => string;
   /** État Yjs courant, en base64. */
@@ -259,6 +261,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         editor.setTextCursorPosition(editor.document[0], "start");
         editor.focus();
       },
+      focusEnd: () => focusEnd(),
       bodyText: () => extract(editor.document as never).body,
       docState: () => toBase64(Y.encodeStateAsUpdate(doc)),
       wordCount: () => countWords(editor.document as never),
@@ -554,7 +557,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         />
       </BlockNoteView>
       <CopyBlockButton editor={editor} />
-      {editable && !embedded && <div className="no-print h-[24vh] cursor-text" onClick={focusEnd} />}
+      {editable && !embedded && <div className="editor-tail no-print h-[24vh] cursor-text" onClick={focusEnd} />}
       {!embedded && !ephemeral && (
         <Comments
           doc={doc}

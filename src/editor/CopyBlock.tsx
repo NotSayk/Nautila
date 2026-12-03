@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import type { NautilaEditor } from "./schema";
 
@@ -88,7 +89,8 @@ export function CopyBlockButton({ editor }: { editor: NautilaEditor }) {
 
   if (!target || !target.el.isConnected) return null;
   const label = done ? t("copied") : t("copyBlock");
-  return (
+  // Dans le corps du document : une feuille A4 réduite (transform) décalerait un élément fixe.
+  return createPortal(
     <button
       ref={button}
       type="button"
@@ -105,6 +107,7 @@ export function CopyBlockButton({ editor }: { editor: NautilaEditor }) {
       style={{ top: target.top, right: target.right }}
     >
       {done ? <Check size={15} className="text-[#16a34a]" /> : <Copy size={15} />}
-    </button>
+    </button>,
+    document.body,
   );
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { cardStats } from "./data/cards";
-import { createPage, listPages, type PageKind, type PageMeta } from "./data/pages";
+import { createPage, listPages, type PageKind, type PageLayout, type PageMeta } from "./data/pages";
 import { listStyles, type TextStyle } from "./data/styles";
 import { DEFAULT_GOAL, loadDailyGoal } from "./data/stats";
 import { translate, type Lang } from "./i18n";
@@ -102,7 +102,7 @@ type State = {
   closeTab: (index: number) => void;
   refreshPages: () => Promise<void>;
   refreshDue: () => Promise<void>;
-  newPage: (input: { parentId?: string | null; kind?: PageKind }) => Promise<void>;
+  newPage: (input: { parentId?: string | null; kind?: PageKind; layout?: PageLayout | null }) => Promise<void>;
   setLang: (lang: Lang) => void;
   toggleDark: () => void;
   setTheme: (theme: Theme) => void;
@@ -200,8 +200,8 @@ export const useStore = create<State>((set, get) => ({
     set({ pages, styles, dailyGoal });
   },
   refreshDue: async () => set({ dueCount: (await cardStats()).due }),
-  newPage: async ({ parentId, kind }) => {
-    const page = await createPage({ parentId, kind });
+  newPage: async ({ parentId, kind, layout }) => {
+    const page = await createPage({ parentId, kind, layout });
     await get().refreshPages();
     get().navigate({ view: "page", id: page.id });
   },

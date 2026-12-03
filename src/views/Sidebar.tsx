@@ -1,4 +1,6 @@
 import {
+  FileText,
+  RectangleVertical,
   Bell,
   X,
   SquarePlus,
@@ -38,18 +40,18 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { download, exportBackup, importBackup } from "../data/backup";
-import { duplicatePage, movePage, updatePageMeta, type PageMeta, type PagePatch } from "../data/pages";
+import { duplicatePage, movePage, updatePageMeta, type PageLayout, type PageMeta, type PagePatch } from "../data/pages";
 import { importFiles } from "../data/importer";
 import { dailyId } from "../data/daily";
 import { dayKey } from "../data/stats";
 import { openDailyNote } from "./daily";
 import { enableReminders } from "../reminders";
-import { useT } from "../i18n";
+import { useT, type Key } from "../i18n";
 import { fmtKeys } from "../util/platform";
 import { useStore, type Route } from "../store";
 import { moveManyToTrash, moveToTrash } from "./actions";
 import { IconPicker } from "./IconPicker";
-import { IconButton, Menu, PageIcon } from "./common";
+import { IconButton, Menu, PageIcon, type MenuItem } from "./common";
 import { confirmDialog, notify } from "./dialogs";
 import { AppUpdate, useUpdateMenuItems } from "./AppUpdate";
 import { Pomodoro } from "./Pomodoro";
@@ -113,6 +115,12 @@ type Drag = {
   over: (id: string, zone: Zone) => void;
   end: (commit: boolean) => void;
 };
+
+/** Choix proposé par les boutons « + » : page libre ou feuille A4 (pensée pour l'impression et le PDF). */
+const newPageItems = (t: (key: Key) => string, create: (layout: PageLayout | null) => void): MenuItem[] => [
+  { icon: <FileText size={16} />, label: t("newFreePage"), onClick: () => create(null) },
+  { icon: <RectangleVertical size={16} />, label: t("newSheetPage"), onClick: () => create("a4") },
+];
 
 function PageRow({
   page,
@@ -281,19 +289,30 @@ function PageRow({
               { icon: <Trash2 size={16} />, label: t("moveToTrash"), onClick: () => moveToTrash(page) },
             ]}
           />
-          {tree && (
-            <button
-              title={page.kind === "semester" ? t("newCourse") : t("addInside")}
-              aria-label={t("addInside")}
-              onClick={async () => {
-                onToggle(page.id, true);
-                await newPage({ parentId: page.id, kind: page.kind === "semester" ? "course" : "note" });
-              }}
-              className={ROW_ACTION}
-            >
-              <Plus size={14} />
-            </button>
-          )}
+          {tree &&
+            (page.kind === "semester" ? (
+              <button
+                title={t("newCourse")}
+                aria-label={t("addInside")}
+                onClick={async () => {
+                  onToggle(page.id, true);
+                  await newPage({ parentId: page.id, kind: "course" });
+                }}
+                className={ROW_ACTION}
+              >
+                <Plus size={14} />
+              </button>
+            ) : (
+              <Menu
+                label={t("addInside")}
+                className={ROW_ACTION}
+                trigger={<Plus size={14} />}
+                items={newPageItems(t, (layout) => {
+                  onToggle(page.id, true);
+                  void newPage({ parentId: page.id, kind: "note", layout });
+                })}
+              />
+            ))}
         </span>
       </div>
       {iconAnchor && (
@@ -681,9 +700,12 @@ export function Sidebar() {
             >
               <GraduationCap size={14} />
             </button>
-            <button title={t("newPage")} aria-label={t("newPage")} onClick={() => newPage({})} className={ROW_ACTION}>
-              <Plus size={14} />
-            </button>
+            <Menu
+              label={t("newPage")}
+              className={ROW_ACTION}
+              trigger={<Plus size={14} />}
+              items={newPageItems(t, (layout) => void newPage({ layout }))}
+            />
           </SectionHeader>
           {roots.length === 0 && <p className="px-2 py-1 text-[13px] leading-5 text-faint">{t("emptyTree")}</p>}
           {roots.map((p) => (

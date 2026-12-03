@@ -92,7 +92,28 @@ async function printInPage(html: string) {
   await Promise.resolve(window.print() as unknown);
 }
 
-export async function printHtml(html: string) {
+/**
+ * Le nom proposé pour le PDF vient du titre du document imprimé : celui de l'application est
+ * remplacé le temps de l'impression (cadre caché ou page entière, selon le navigateur).
+ */
+function setPrintTitle(title: string | undefined): () => void {
+  if (!title) return () => undefined;
+  const before = document.title;
+  document.title = title;
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    document.title = before;
+  };
+  window.addEventListener("afterprint", restore, { once: true });
+  // L'impression native ne signale pas toujours sa fin : retour dans l'application = terminé.
+  setTimeout(() => document.addEventListener("pointerdown", restore, { once: true }), 500);
+  return restore;
+}
+
+export async function printHtml(html: string, title?: string) {
+  setPrintTitle(title);
   // WKWebView (application de bureau sous macOS) n'imprime pas un cadre : seule la page entière s'imprime.
   const frameless = isTauri() && /Macintosh|Mac OS X|iPhone|iPad/.test(navigator.userAgent);
   if (!frameless) {

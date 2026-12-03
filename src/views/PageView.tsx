@@ -20,6 +20,10 @@ import {
   Trash2,
   MessageSquare,
   Plus,
+  RectangleHorizontal,
+  RectangleVertical,
+  Rows2,
+  Columns2,
   Type,
   Users,
 } from "lucide-react";
@@ -41,6 +45,7 @@ import {
   backlinks,
   duplicatePage,
   getPageDoc,
+  pageLayout,
   pageTags,
   replacePageDoc,
   updatePageMeta,
@@ -61,7 +66,14 @@ import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
 import { IconPicker } from "./IconPicker";
 import { EXPORT_SELECTORS, pageStyle, styleBands, styleCss, styleScope } from "../data/styles";
-import { printCss, type BandContext, type PrintSettings } from "../export/printSettings";
+import {
+  cachedPrintSettings,
+  loadPrintSettings,
+  printCss,
+  type BandContext,
+  type PrintSettings,
+} from "../export/printSettings";
+import { SheetStage, storeColumns, storedColumns } from "./Sheet";
 import { PrintDialog } from "./PrintDialog";
 import { moveToTrash } from "./actions";
 import { HistoryDialog } from "./HistoryDialog";
@@ -92,6 +104,17 @@ const TEMPLATES: [TemplateId, Key][] = [
   ["revision", "tplRevision"],
   ["lab", "tplLab"],
 ];
+
+/** Feuilles A4 autour du titre et du contenu, ou rien de plus pour une page libre. */
+function SheetFrame({
+  sheet,
+  children,
+}: {
+  sheet: Omit<React.ComponentProps<typeof SheetStage>, "children"> | null;
+  children: React.ReactNode;
+}) {
+  return sheet ? <SheetStage {...sheet}>{children}</SheetStage> : <>{children}</>;
+}
 
 function PageList({ title, pages }: { title: string; pages: PageMeta[] }) {
   const t = useT();
@@ -130,6 +153,8 @@ export function PageView({ id }: { id: string }) {
 
   const [doc, setDoc] = useState<{ ydoc: string | null; rev: number } | undefined>();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [columns, setColumns] = useState(storedColumns);
+  const [printSettings, setPrintSettings] = useState(cachedPrintSettings);
   const [printOpen, setPrintOpen] = useState(false);
   const iconRef = useRef<HTMLButtonElement>(null);
   const [shareOpen, setShareOpen] = useState(false);
@@ -179,6 +204,17 @@ export function PageView({ id }: { id: string }) {
     };
   }, [id]);
 
+  // Feuille A4 : marges, en-tête et pied de page sont ceux de l'impression (réglages synchronisés).
+  const layout = page?.kind === "database" ? null : pageLayout(page?.layout);
+  useEffect(() => {
+    if (!layout || printOpen) return;
+    let live = true;
+    loadPrintSettings().then((settings) => live && setPrintSettings(settings), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [layout, printOpen]);
+
   // Le titre s'enregistre quand on quitte le champ ; changer d'onglet au clavier ferme la page
   // sans le quitter, d'où cet enregistrement à la fermeture.
   const pendingTitle = useRef<string | null>(null);
@@ -202,6 +238,7 @@ export function PageView({ id }: { id: string }) {
     await updatePageMeta(id, patch);
     await refreshPages();
   };
+  const sheet = layout;
   const tags = pageTags(page);
   const textStyle = pageStyle(page.style_id, styles);
   const hasIcon = !!(page.icon || page.icon_glyph || page.icon_color);
@@ -282,7 +319,8 @@ export function PageView({ id }: { id: string }) {
       window.print();
       return;
     }
-    await printHtml(html);
+    // Le titre devient le nom proposé pour le fichier PDF.
+    await printHtml(html, title || t("untitled"));
   };
 
   const exportMarkdown = async () => {
@@ -396,6 +434,52 @@ export function PageView({ id }: { id: string }) {
                     label: t("manageStyles"),
                     onClick: () => useStore.setState({ stylesOpen: textStyle?.id ?? true }),
                   },
+                  ...(isDatabase
+                    ? []
+                    : [
+                        "separator" as const,
+                        { note: t("pageLayout") },
+                        {
+                          icon: <FileText size={16} />,
+                          label: t("newFreePage"),
+                          checked: !sheet,
+                          onClick: () => saveMeta({ layout: null }),
+                        },
+                        {
+                          icon: <RectangleVertical size={16} />,
+                          label: t("sheetPortrait"),
+                          checked: sheet === "a4",
+                          onClick: () => saveMeta({ layout: "a4" }),
+                        },
+                        {
+                          icon: <RectangleHorizontal size={16} />,
+                          label: t("sheetLandscape"),
+                          checked: sheet === "a4-landscape",
+                          onClick: () => saveMeta({ layout: "a4-landscape" }),
+                        },
+                        ...(sheet
+                          ? [
+                              {
+                                icon: <Rows2 size={16} />,
+                                label: t("sheetOneColumn"),
+                                checked: columns === 1,
+                                onClick: () => {
+                                  storeColumns(1);
+                                  setColumns(1);
+                                },
+                              },
+                              {
+                                icon: <Columns2 size={16} />,
+                                label: t("sheetTwoColumns"),
+                                checked: columns === 2,
+                                onClick: () => {
+                                  storeColumns(2);
+                                  setColumns(2);
+                                },
+                              },
+                            ]
+                          : []),
+                      ]),
                   "separator" as const,
                   {
                     icon: <ALargeSmall size={16} />,
@@ -403,12 +487,16 @@ export function PageView({ id }: { id: string }) {
                     checked: !!page.small_text,
                     onClick: () => saveMeta({ small_text: !page.small_text }),
                   },
-                  {
-                    icon: <MoveHorizontal size={16} />,
-                    label: t("fullWidth"),
-                    checked: !!page.full_width,
-                    onClick: () => saveMeta({ full_width: !page.full_width }),
-                  },
+                  ...(sheet
+                    ? []
+                    : [
+                        {
+                          icon: <MoveHorizontal size={16} />,
+                          label: t("fullWidth"),
+                          checked: !!page.full_width,
+                          onClick: () => saveMeta({ full_width: !page.full_width }),
+                        },
+                      ]),
                   {
                     icon: <Lock size={16} />,
                     label: t("lockPage"),
@@ -544,11 +632,25 @@ export function PageView({ id }: { id: string }) {
 
       {textStyle && <style>{styleCss(textStyle.config, `.${styleScope(textStyle.id)}`)}</style>}
       <div
-        className={`mx-auto pb-40 ${page.full_width || isDatabase ? "" : "max-w-[900px]"} ${
+        className={`mx-auto pb-40 ${page.full_width || isDatabase || sheet ? "" : "max-w-[900px]"} ${sheet ? "sheet-mode" : ""} ${
           page.font === "sans" ? "" : `page-${page.font}`
         } ${page.small_text ? "page-small" : ""} ${textStyle ? styleScope(textStyle.id) : ""}`}
       >
-        <div className={`group px-(--page-pad) ${page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
+        <SheetFrame
+          sheet={
+            sheet && {
+              layout: sheet,
+              columns,
+              margins: printSettings.margins,
+              bands: styleBands(textStyle?.config) ?? { header: printSettings.header, footer: printSettings.footer },
+              bandsOnFirstPage: printSettings.bandsOnFirstPage,
+              ctx: bandContext(),
+              fontSize: printSettings.fontSize ?? (page.small_text ? 10 : 11.5),
+              onBackgroundClick: () => editor.current?.focusEnd(),
+            }
+          }
+        >
+        <div className={`group px-(--page-pad) ${sheet ? "pt-1" : page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
           {hasIcon && (
             <button
               ref={iconRef}
@@ -682,6 +784,7 @@ export function PageView({ id }: { id: string }) {
             />
           )}
         </div>
+        </SheetFrame>
 
         {pristine && !page.locked && !isDatabase && (
           <div className="mt-6 px-(--page-pad) text-muted">
@@ -746,7 +849,10 @@ export function PageView({ id }: { id: string }) {
             ctx={bandContext()}
             title={title || t("untitled")}
             hasStyle={!!textStyle}
-            forced={{ bands: styleBands(textStyle?.config) ?? undefined }}
+            forced={{
+              bands: styleBands(textStyle?.config) ?? undefined,
+              paper: sheet ? { format: "A4", orientation: sheet === "a4-landscape" ? "landscape" : "portrait" } : undefined,
+            }}
             onClose={() => setPrintOpen(false)}
             onPrint={exportPdf}
           />

@@ -10,6 +10,12 @@ import { collectFiles, fileId, linkStatements } from "./files";
 export type PageKind = "note" | "course" | "semester" | "database" | "synced";
 export type PageFont = "sans" | "serif" | "mono";
 
+export const PAGE_LAYOUTS = ["a4", "a4-landscape"] as const;
+export type PageLayout = (typeof PAGE_LAYOUTS)[number];
+/** Mise en page reconnue (elle vient aussi d'autres appareils) ; null : page libre. */
+export const pageLayout = (value: unknown): PageLayout | null =>
+  PAGE_LAYOUTS.includes(value as PageLayout) ? (value as PageLayout) : null;
+
 export type PageMeta = {
   id: string;
   parent_id: string | null;
@@ -21,6 +27,8 @@ export type PageMeta = {
   icon_color: string | null;
   /** Style de texte : identifiant, « none » (aucun) ou null (style par défaut). */
   style_id: string | null;
+  /** Mise en page : null pour une page libre, « a4 » ou « a4-landscape » pour une feuille A4. */
+  layout: PageLayout | null;
   position: number;
   favorite: number;
   full_width: number;
@@ -38,7 +46,7 @@ export type PageMeta = {
 };
 
 const META =
-  "id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, position, favorite, full_width, cover, locked, font, small_text, share_id, tags, created_at, updated_at, deleted_at";
+  "id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, layout, position, favorite, full_width, cover, locked, font, small_text, share_id, tags, created_at, updated_at, deleted_at";
 
 export const listPages = () =>
   db().all<PageMeta>(
@@ -75,6 +83,7 @@ export async function createPage(input: {
   icon?: string | null;
   /** Identifiant imposé (pages déterministes comme la note du jour) et position dans le parent. */
   id?: string;
+  layout?: PageLayout | null;
   position?: number;
 }): Promise<PageMeta> {
   const now = Date.now();
@@ -87,6 +96,7 @@ export async function createPage(input: {
     icon_glyph: null,
     icon_color: null,
     style_id: null,
+    layout: input.layout ?? null,
     position: input.position ?? now,
     favorite: 0,
     full_width: 0,
@@ -102,8 +112,8 @@ export async function createPage(input: {
   };
   await db().batch([
     {
-      sql: "INSERT INTO pages (id, parent_id, kind, title, icon, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-      params: [page.id, page.parent_id, page.kind, page.title, page.icon, page.position, now, now],
+      sql: "INSERT INTO pages (id, parent_id, kind, title, icon, layout, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      params: [page.id, page.parent_id, page.kind, page.title, page.icon, page.layout, page.position, now, now],
     },
     ...reindexStatements(page.id),
   ]);
@@ -119,6 +129,7 @@ export type PagePatch = {
   icon_glyph?: string | null;
   icon_color?: string | null;
   style_id?: string | null;
+  layout?: PageLayout | null;
   cover?: string | null;
   font?: PageFont;
   favorite?: boolean;
@@ -136,6 +147,7 @@ const PATCH_COLUMNS = new Set([
   "icon_glyph",
   "icon_color",
   "style_id",
+  "layout",
   "cover",
   "font",
   "favorite",
@@ -194,8 +206,8 @@ export async function duplicatePage(id: string, suffix: string): Promise<string>
     const top = page.id === id;
     // La copie racine passe en dernier de sa fratrie ; les sous-pages gardent leur position (colonne NOT NULL).
     statements.push({
-      sql: `INSERT INTO pages (id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, position, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, created_at, updated_at)
-       SELECT ?, ?, kind, title || ?, icon, icon_glyph, icon_color, style_id, ${top ? "?" : "position"}, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, ?, ? FROM pages WHERE id = ?`,
+      sql: `INSERT INTO pages (id, parent_id, kind, title, icon, icon_glyph, icon_color, style_id, layout, position, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, created_at, updated_at)
+       SELECT ?, ?, kind, title || ?, icon, icon_glyph, icon_color, style_id, layout, ${top ? "?" : "position"}, ydoc, body, import_md, cover, font, small_text, full_width, props, tags, ?, ? FROM pages WHERE id = ?`,
       params: [
         newId,
         top ? src.parent_id : (copyOf.get(page.parent_id ?? "") ?? null),

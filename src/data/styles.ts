@@ -197,7 +197,8 @@ export const EDITOR_SELECTORS: StyleTargets = {
     toc: [".bn-editor .toc button"],
   },
   root: [".bn-editor"],
-  paper: [""],
+  // Feuilles A4 : le fond va sur chaque feuille, pas sur la zone qui les entoure.
+  paper: [":not(.sheet-mode)", ".sheet"],
   paperClear: [".bn-container", ".bn-editor"],
   tocEntries: [".bn-editor .toc button"],
   headings: {
@@ -303,7 +304,9 @@ export function styleCss(
 ): string {
   const clean = cleanConfig(config);
   const rules: string[] = [];
-  const sel = (list: string[]) => list.map((x) => (x ? `${scope} ${x}` : scope)).join(", ");
+  // « :… » se colle à la portée (pseudo-classe de l'élément lui-même) ; vide : la portée seule.
+  const sel = (list: string[]) =>
+    list.map((x) => (!x ? scope : x.startsWith(":") ? `${scope}${x}` : `${scope} ${x}`)).join(", ");
   const rule = (list: string[], decl: string[]) =>
     rules.push(`${sel(list)} { ${decl.map((d) => (important ? `${d} !important` : d)).join("; ")}; }`);
   for (const el of STYLE_ELEMENTS) {
