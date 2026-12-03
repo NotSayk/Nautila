@@ -15,6 +15,105 @@ let frame: HTMLIFrameElement | null = null;
  */
 export const needsPagination = (userAgent = navigator.userAgent) => /firefox\//i.test(userAgent);
 
+const COUNTER_PROPERTY = /^\s*counter-(reset|increment|set)\s*:/i;
+
+/** Découpe sur `sep` hors des chaînes et des parenthèses (un `content: "a;b"` reste entier). */
+function splitOutside(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let quote = "";
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (c === sep && depth === 0) {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(text.slice(start));
+  return out;
+}
+
+/**
+ * Compteurs CSS (titres numérotés, figures, équations, notes) laissés au navigateur : Paged.js les
+ * réécrit à sa façon, ne retrouve pas les sélecteurs qui commencent par `html`, ignore counter-set et
+ * change une remise à zéro en simple écart, d'où des « 0. » partout. Les déclarations de compteurs
+ * des règles de premier niveau passent dans une feuille qu'il ignore ; la remise à zéro du texte
+ * entier (règle `isRoot`) va sur body, qui contient toutes les pages. Les règles @ restent intactes
+ * (le compteur de pages de @page est celui de Paged.js).
+ */
+export function nativeCounters(css: string, isRoot: (selector: string) => boolean): { css: string; counters: string } {
+  let kept = "";
+  const counters: string[] = [];
+  let i = 0;
+  while (i < css.length) {
+    const open = css.indexOf("{", i);
+    if (open < 0) {
+      kept += css.slice(i);
+      break;
+    }
+    // Fin du bloc (accolades imbriquées comprises, pour les règles @).
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end++) {
+      if (css[end] === "{") depth++;
+      else if (css[end] === "}" && --depth === 0) break;
+    }
+    const prelude = css.slice(i, open);
+    const selector = prelude.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    const body = css.slice(open + 1, end);
+    i = end + 1;
+    if (selector.startsWith("@") || !/counter-(reset|increment|set)\s*:/i.test(body)) {
+      kept += `${prelude}{${body}}`;
+      continue;
+    }
+    const declarations = splitOutside(body, ";").filter((d) => d.trim());
+    const own = declarations.filter((d) => COUNTER_PROPERTY.test(d)).map((d) => d.trim());
+    const rest = declarations.filter((d) => !COUNTER_PROPERTY.test(d)).map((d) => d.trim());
+    if (rest.length) kept += `${prelude}{ ${rest.join("; ")}; }`;
+    const root = isRoot(selector);
+    const toBody = own.filter((d) => root && /^counter-reset/i.test(d));
+    const toSelf = own.filter((d) => !toBody.includes(d));
+    if (toBody.length) counters.push(`body { ${toBody.join("; ")}; }`);
+    if (toSelf.length) counters.push(`${selector} { ${toSelf.join("; ")}; }`);
+  }
+  if (!counters.length) return { css, counters: "" };
+  // Morceau d'un élément coupé entre deux pages : il ne compte qu'une fois.
+  counters.push(
+    "[data-split-from] { counter-reset: none !important; counter-increment: none !important; counter-set: none !important; }",
+  );
+  return { css: kept, counters: counters.join("\n") };
+}
+
+/** Applique nativeCounters aux feuilles du document à découper, avant Paged.js. */
+function keepCountersNative(doc: Document) {
+  const root = doc.querySelector(".page");
+  const isRoot = (selector: string) =>
+    !!root &&
+    splitOutside(selector, ",").some((s) => {
+      try {
+        return root.matches(s.trim());
+      } catch {
+        return false;
+      }
+    });
+  for (const style of [...doc.querySelectorAll("style:not([data-pagedjs-ignore])")]) {
+    const { css, counters } = nativeCounters(style.textContent ?? "", isRoot);
+    if (!counters) continue;
+    style.textContent = css;
+    const native = doc.createElement("style");
+    native.setAttribute("data-pagedjs-ignore", "");
+    native.textContent = counters;
+    style.after(native);
+  }
+}
+
 /**
  * Charge Paged.js dans le document du cadre, par un élément ajouté au DOM. Le cadre est un
  * about:blank rempli par document.write : Firefox y applique la politique de sécurité de
@@ -104,6 +203,7 @@ async function printInFrame(html: string) {
   const win = f.contentWindow;
   if (!win) throw new Error("print frame unavailable");
   await ready(win.document);
+  if (paged) keepCountersNative(win.document);
   // Paged.js non chargé : impression directe, sans en-tête ni pied de page plutôt que rien.
   if (paged && (await loadScript(win.document, new URL(pagedUrl, location.href).href))) await paginated(win);
   win.addEventListener("afterprint", () => setTimeout(() => f === frame && (f.remove(), (frame = null)), 1000), {

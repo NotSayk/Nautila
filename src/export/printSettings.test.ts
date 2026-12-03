@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsPagination, pageRules } from "./print";
+import { nativeCounters, needsPagination, pageRules } from "./print";
 import {
   bandContent,
   bandParts,
@@ -136,5 +136,36 @@ describe("impression sous Firefox", () => {
     expect(needsPagination("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36")).toBe(
       false,
     );
+  });
+});
+
+describe("compteurs laissés au navigateur sous Firefox", () => {
+  const css = [
+    "@page { margin: 10mm; @top-left { content: counter(page); } }",
+    "@page :first { counter-increment: page 3; }",
+    "html .page { counter-reset: nt-h1 nt-h2 !important; color: red !important; }",
+    "html .page .h1 { counter-increment: nt-h1 !important; counter-set: nt-h2 0 !important; }",
+    'html .page .h1::before { content: counter(nt-h1) ". ; " ; }',
+    "@media print { .x { counter-increment: y; } }",
+  ].join("\n");
+  const { css: rest, counters } = nativeCounters(css, (s) => s === "html .page");
+
+  it("retire les compteurs des règles ordinaires, et seulement eux", () => {
+    expect(rest).toContain("@page { margin: 10mm; @top-left { content: counter(page); } }");
+    expect(rest).toContain("@page :first { counter-increment: page 3; }");
+    expect(rest).toContain("@media print { .x { counter-increment: y; } }");
+    expect(rest).toContain("html .page { color: red !important; }");
+    expect(rest).toContain('html .page .h1::before { content: counter(nt-h1) ". ; " ; }');
+    expect(rest).not.toContain("counter-reset: nt-h1");
+    expect(rest).not.toContain("counter-set");
+  });
+
+  it("met la remise à zéro du texte sur body et garde les autres sur leur sélecteur", () => {
+    expect(counters).toContain("body { counter-reset: nt-h1 nt-h2 !important; }");
+    expect(counters).toContain(
+      "html .page .h1 { counter-increment: nt-h1 !important; counter-set: nt-h2 0 !important; }",
+    );
+    expect(counters).toContain("[data-split-from]");
+    expect(nativeCounters(".a { color: red; }", () => false)).toEqual({ css: ".a { color: red; }", counters: "" });
   });
 });

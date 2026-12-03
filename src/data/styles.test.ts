@@ -67,6 +67,9 @@ describe("styleCss", () => {
     expect(css).toContain('content: counter(nt-h1, upper-roman) ". "');
     expect(css).toContain('content: counter(nt-h1, upper-roman) "." counter(nt-h2, decimal) ". "');
     expect(css).not.toContain("counter(nt-h3");
+    // Le sommaire a ses propres compteurs : les remettre à zéro ne touche pas ceux des titres.
+    expect(css).toContain("counter-reset: nt-toc1 nt-toc2 nt-toc3");
+    expect(css).toContain('counter(nt-toc1, upper-roman) "." counter(nt-toc2, decimal) ". "');
     expect(headingNumber({ h2: "lower-alpha" }, 2)).toBe('counter(nt-h2, lower-alpha) ". "');
     expect(headingNumber({ h2: "lower-alpha" }, 1)).toBeNull();
   });
@@ -77,7 +80,9 @@ describe("styleCss", () => {
       ".scope",
       EXPORT_SELECTORS,
     );
-    expect(css).toContain('.scope .page figure.image figcaption::before { content: "Fig\\"\\7d  body\\7b x" " " counter(nt-fig) " : "');
+    expect(css).toContain(
+      '.scope .page figure.image figcaption::before { content: "Fig\\"\\7d  body\\7b x" " " counter(nt-fig) " : "',
+    );
     expect(css).toMatch(/\.scope \.page \{ background-color: #fffbeb; background-image: linear-gradient/);
     expect(css).toContain("print-color-adjust: exact");
   });
@@ -107,19 +112,25 @@ describe("styleCss", () => {
       toc: { underline: false, leaders: false },
     });
     const css = styleCss(config, ".s");
-    expect(css).toContain('.s .bn-editor [data-content-type="image"] .bn-file-caption { font-weight: 700; text-align: center; }');
+    expect(css).toContain(
+      '.s .bn-editor [data-content-type="image"] .bn-file-caption { font-weight: 700; text-align: center; }',
+    );
     expect(css).toContain(".s .sheet-band { font-family: Lyon-Text");
     expect(css).toContain(".s .bn-editor .toc button .toc-text { text-decoration: none; }");
     expect(css).toContain(".s .bn-editor .toc button .toc-leader { visibility: hidden; }");
     // Pas de sélecteur vide pour l'en-tête du PDF : il passe par bandCss.
     expect(styleCss(config, "html", EXPORT_SELECTORS)).not.toMatch(/(^|\n) *\{/);
-    expect(bandCss(config)).toBe("font-family: " + 'Lyon-Text, Georgia, "Times New Roman", serif; font-size: 12px; font-style: italic;');
+    expect(bandCss(config)).toBe(
+      "font-family: " + 'Lyon-Text, Georgia, "Times New Roman", serif; font-size: 12px; font-style: italic;',
+    );
     expect(bandCss({})).toBe("");
   });
 
   it("exporte et réimporte des styles à partager, en ne gardant que des valeurs reconnues", () => {
     const file = stylesToFile([{ name: "Bio", config: { h1: { color: "#123456" }, caption: { align: "center" } } }]);
-    expect(stylesFromFile(file)).toEqual([{ name: "Bio", config: { h1: { color: "#123456" }, caption: { align: "center" } } }]);
+    expect(stylesFromFile(file)).toEqual([
+      { name: "Bio", config: { h1: { color: "#123456" }, caption: { align: "center" } } },
+    ]);
     const hostile = JSON.stringify({
       format: "nautila-styles",
       styles: [{ name: "  \u0000", config: { h1: { color: "red;}" }, body: { font: "x" } } }, null, 3],

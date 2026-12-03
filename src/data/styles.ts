@@ -303,17 +303,20 @@ const PAPER_CSS: Record<PaperPattern, { image: string[]; size: string[] }> = {
   },
 };
 
-/** Numéro d'un titre de niveau `n` selon la numérotation choisie ; null s'il n'est pas numéroté. */
-export function headingNumber(numbering: Numbering, n: 1 | 2 | 3): string | null {
+/**
+ * Numéro d'un titre de niveau `n` selon la numérotation choisie ; null s'il n'est pas numéroté.
+ * `counter` : préfixe des compteurs (ceux du sommaire sont distincts de ceux des titres).
+ */
+export function headingNumber(numbering: Numbering, n: 1 | 2 | 3, counter = "nt-h"): string | null {
   const own = numbering[`h${n}` as const];
   if (!own) return null;
   const parts: string[] = [];
   if (numbering.nested)
     for (let i = 1; i < n; i++) {
       const format = numbering[`h${i}` as "h1" | "h2"];
-      if (format) parts.push(`counter(nt-h${i}, ${format}) "."`);
+      if (format) parts.push(`counter(${counter}${i}, ${format}) "."`);
     }
-  parts.push(`counter(nt-h${n}, ${own}) ". "`);
+  parts.push(`counter(${counter}${n}, ${own}) ". "`);
   return parts.join(" ");
 }
 
@@ -389,14 +392,16 @@ export function styleCss(
       if (content) rules.push(`${sel(targets.headings[`h${n}`].map((x) => `${x}::before`))} { content: ${content}; }`);
     }
   if (numbering) {
-    // Le sommaire reprend les mêmes numéros, avec ses propres compteurs (il peut être placé n'importe où).
+    // Le sommaire reprend les mêmes numéros, avec ses propres compteurs (il peut être placé n'importe
+    // où). Des noms distincts : une remise à zéro de ceux des titres en créerait de nouveaux, que les
+    // titres placés après le sommaire reprendraient (notamment dans le PDF découpé par Paged.js).
     const toc = (x: string) => x.replace(/ (button|a|span)$/, "");
-    rule(targets.tocEntries.map(toc), ["counter-reset: nt-h1 nt-h2 nt-h3"]);
+    rule(targets.tocEntries.map(toc), ["counter-reset: nt-toc1 nt-toc2 nt-toc3"]);
     for (const n of [1, 2, 3] as const) {
-      const below = [2, 3].filter((m) => m > n).map((m) => `nt-h${m} 0`);
+      const below = [2, 3].filter((m) => m > n).map((m) => `nt-toc${m} 0`);
       const entries = targets.tocEntries.map((x) => `${x}[data-level="${n}"]`);
-      rule(entries, [`counter-increment: nt-h${n}`, ...(below.length ? [`counter-set: ${below.join(" ")}`] : [])]);
-      const content = headingNumber(numbering, n);
+      rule(entries, [`counter-increment: nt-toc${n}`, ...(below.length ? [`counter-set: ${below.join(" ")}`] : [])]);
+      const content = headingNumber(numbering, n, "nt-toc");
       if (content) rules.push(`${sel(entries.map((x) => `${x}::before`))} { content: ${content}; }`);
     }
   }
