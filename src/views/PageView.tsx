@@ -1054,6 +1054,11 @@ export function PageView({ id }: { id: string }) {
               bands: styleBands(textStyle?.config) ?? undefined,
               paper: sheet ? { format: "A4", orientation: sheet === "a4-landscape" ? "landscape" : "portrait" } : undefined,
             }}
+            onSheetOrientation={(o) => saveMeta({ layout: o === "landscape" ? "a4-landscape" : "a4" })}
+            onEditStyle={() => {
+              setPrintOpen(false);
+              useStore.setState({ stylesOpen: textStyle?.id ?? true });
+            }}
             onClose={() => setPrintOpen(false)}
             onPrint={exportPdf}
           />

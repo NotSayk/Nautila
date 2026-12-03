@@ -137,6 +137,8 @@ export function PrintDialog({
   title,
   hasStyle,
   forced,
+  onSheetOrientation,
+  onEditStyle,
   onClose,
   onPrint,
 }: {
@@ -149,6 +151,10 @@ export function PrintDialog({
    * de son style. Ils sont montrés sans pouvoir être changés ici, et ne sont pas enregistrés.
    */
   forced?: { paper?: Pick<PrintSettings, "format" | "orientation">; bands?: Pick<PrintSettings, "header" | "footer"> };
+  /** Feuille A4 : l'orientation choisie ici devient celle des feuilles de la page. */
+  onSheetOrientation?: (orientation: PrintSettings["orientation"]) => void;
+  /** En-tête et pied venus du style : ouvre ce style pour les modifier. */
+  onEditStyle?: () => void;
   onClose: () => void;
   onPrint: (settings: PrintSettings) => Promise<void>;
 }) {
@@ -269,27 +275,33 @@ export function PrintDialog({
         <div className="min-w-0 flex-1 overflow-y-auto p-4">
           <Section title={t("printPaper")}>
             <div className="flex flex-wrap gap-2">
-              <select
-                aria-label={t("printFormat")}
-                value={eff.format}
-                disabled={!!forced?.paper}
-                onChange={(e) => update({ format: e.target.value as PaperFormat })}
-                className={`${FIELD} w-48`}
-              >
-                {(Object.keys(PAPER_FORMATS) as PaperFormat[]).map((f) => (
-                  <option key={f} value={f}>
-                    {FORMAT_LABEL[f]}
-                  </option>
-                ))}
-              </select>
+              {forced?.paper ? (
+                // Feuille A4 : le format est celui de la page, il n'y a rien à choisir.
+                <span className={`${FIELD} flex w-48 items-center text-muted`}>{FORMAT_LABEL[eff.format]}</span>
+              ) : (
+                <select
+                  aria-label={t("printFormat")}
+                  value={eff.format}
+                  onChange={(e) => update({ format: e.target.value as PaperFormat })}
+                  className={`${FIELD} w-48`}
+                >
+                  {(Object.keys(PAPER_FORMATS) as PaperFormat[]).map((f) => (
+                    <option key={f} value={f}>
+                      {FORMAT_LABEL[f]}
+                    </option>
+                  ))}
+                </select>
+              )}
               <div role="radiogroup" aria-label={t("printOrientation")} className="flex rounded-md bg-hover p-0.5">
                 {(["portrait", "landscape"] as const).map((o) => (
                   <button
                     key={o}
                     role="radio"
                     aria-checked={eff.orientation === o}
-                    disabled={!!forced?.paper}
-                    onClick={() => update({ orientation: o })}
+                    disabled={!!forced?.paper && !onSheetOrientation}
+                    onClick={() =>
+                      forced?.paper ? eff.orientation !== o && onSheetOrientation?.(o) : update({ orientation: o })
+                    }
                     className={`h-7 rounded px-3 disabled:opacity-60 ${eff.orientation === o ? "bg-pop text-ink shadow-pop" : "text-muted hover:text-ink"}`}
                   >
                     {t(o === "portrait" ? "portrait" : "landscape")}
@@ -354,7 +366,19 @@ export function PrintDialog({
               </button>
             ))}
           </div>
-          {forced?.bands && <p className="mt-1.5 text-xs text-faint">{t("printBandsForced")}</p>}
+          {forced?.bands && (
+            <p className="mt-1.5 text-xs text-faint">
+              {t("printBandsForced")}
+              {onEditStyle && (
+                <>
+                  {" "}
+                  <button onClick={onEditStyle} className="font-medium text-accent hover:underline">
+                    {t("printEditStyle")}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {/firefox/i.test(navigator.userAgent) && (
             <p className="mt-1.5 rounded-md bg-hover px-2 py-1.5 text-xs text-muted">{t("printFirefoxBands")}</p>
           )}
