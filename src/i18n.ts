@@ -442,7 +442,7 @@ const fr = {
   fontDefault: "Police (style)",
   sizeDefault: "Taille (style)",
   printFirefoxBands:
-    "Firefox n'imprime pas cet en-tête ni ce pied de page. Dans sa fenêtre d'impression, ouvrez « Plus de paramètres » et choisissez ses en-têtes et pieds de page (titre, numéro de page…), ou imprimez depuis Chrome, Edge ou l'application de bureau.",
+    "Firefox : dans sa fenêtre d'impression, ouvrez « Plus de paramètres » et décochez « Imprimer les en-têtes et pieds de page » pour ne garder que les vôtres. La préparation des pages peut prendre quelques secondes.",
   sheetToolbar: "Outils des feuilles",
   sheetPage: "Page",
   sheetGoTo: "Aller à la page (Ctrl+G)",
@@ -1027,7 +1027,7 @@ const fr = {
   printShowTags: "Étiquettes",
   printBackgrounds: "Couleurs de fond",
   printHint:
-    "Dans la fenêtre qui s'ouvre, choisis « Enregistrer au format PDF » comme imprimante. L'en-tête et le pied de page remplacent ceux du navigateur dans Chrome, Edge et l'application de bureau ; Firefox et Safari ne les affichent pas.",
+    "Dans la fenêtre qui s'ouvre, choisis « Enregistrer au format PDF » comme imprimante. L'en-tête et le pied de page remplacent ceux du navigateur dans Chrome, Edge, Firefox et l'application de bureau ; Safari ne les affiche pas.",
   printReset: "Réglages par défaut",
   printAction: "Imprimer / PDF",
   resizeSidebar: "Redimensionner la barre latérale (double-clic : taille d'origine)",
@@ -1571,7 +1571,7 @@ const en: typeof fr = {
   fontDefault: "Font (style)",
   sizeDefault: "Size (style)",
   printFirefoxBands:
-    "Firefox doesn't print this header and footer. In its print window, open “More settings” and pick its own headers and footers (title, page number…), or print from Chrome, Edge or the desktop app.",
+    "Firefox: in its print window, open “More settings” and untick “Print headers and footers” to keep only yours. Preparing the pages can take a few seconds.",
   sheetToolbar: "Sheet tools",
   sheetPage: "Page",
   sheetGoTo: "Go to page (Ctrl+G)",
@@ -2153,7 +2153,7 @@ const en: typeof fr = {
   printShowTags: "Tags",
   printBackgrounds: "Background colors",
   printHint:
-    "In the window that opens, pick “Save as PDF” as the printer. The header and footer replace the browser's in Chrome, Edge and the desktop app; Firefox and Safari don't show them.",
+    "In the window that opens, pick “Save as PDF” as the printer. The header and footer replace the browser's in Chrome, Edge, Firefox and the desktop app; Safari doesn't show them.",
   printReset: "Default settings",
   printAction: "Print / PDF",
   resizeSidebar: "Resize sidebar (double-click: original size)",

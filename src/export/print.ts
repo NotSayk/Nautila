@@ -3,9 +3,31 @@
  * Le document est imprimé depuis un cadre caché ; à défaut, il est placé dans la page, seul visible
  * à l'impression.
  */
+// Fichier autonome de Paged.js (le paquet ne l'exporte pas par son nom), servi tel quel.
+import pagedUrl from "../../node_modules/pagedjs/dist/paged.polyfill.min.js?url";
 import { isTauri } from "../db";
 
 let frame: HTMLIFrameElement | null = null;
+
+/**
+ * Firefox n'imprime pas les zones de marge de @page (en-tête, pied de page, numéros de page) : le
+ * document y est découpé en pages par Paged.js avant l'impression, qui les dessine lui-même.
+ */
+export const needsPagination = (userAgent = navigator.userAgent) => /firefox\//i.test(userAgent);
+
+/** Document à imprimer, avec Paged.js chargé dans son en-tête ; il signale la fin du découpage. */
+export function withPagination(html: string, scriptUrl: string): string {
+  const scripts = `<script>window.PagedConfig={auto:true,after:function(){window.__ntPaged=true}};</script><script src="${scriptUrl.replace(/"/g, "%22")}"></script>`;
+  const at = html.search(/<\/head>/i);
+  return at < 0 ? scripts + html : html.slice(0, at) + scripts + html.slice(at);
+}
+
+/** Attend la fin du découpage en pages (30 s au plus : l'impression se fait alors sans). */
+async function paginated(win: Window) {
+  const started = Date.now();
+  while (!(win as Window & { __ntPaged?: boolean }).__ntPaged && Date.now() - started < 30_000)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+}
 
 /** Attend les images (décodées) et les polices d'un document, quelques secondes au plus. */
 const ready = (doc: Document | ShadowRoot) =>
@@ -25,8 +47,13 @@ async function printInFrame(html: string) {
   frame = f;
   f.setAttribute("aria-hidden", "true");
   f.tabIndex = -1;
-  // Hors de la vue mais rendu : un cadre masqué (display: none) ne s'imprime pas.
-  f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
+  const paged = needsPagination();
+  if (paged) html = withPagination(html, new URL(pagedUrl, location.href).href);
+  // Hors de la vue mais rendu : un cadre masqué (display: none) ne s'imprime pas. Pour le découpage
+  // en pages, le cadre a une vraie taille (en dehors de l'écran) : les mesures en dépendent.
+  f.style.cssText = paged
+    ? "position:fixed;left:-20000px;top:0;width:1200px;height:900px;border:0;opacity:0;pointer-events:none"
+    : "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none";
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("print frame timeout")), 20_000);
     f.onload = () => {
@@ -39,6 +66,7 @@ async function printInFrame(html: string) {
   const win = f.contentWindow;
   if (!win) throw new Error("print frame unavailable");
   await ready(win.document);
+  if (paged) await paginated(win);
   win.addEventListener("afterprint", () => setTimeout(() => f === frame && (f.remove(), (frame = null)), 1000), {
     once: true,
   });
