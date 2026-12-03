@@ -19,6 +19,7 @@ import {
   Table2,
   Trash2,
   MessageSquare,
+  Plus,
   Type,
   Users,
 } from "lucide-react";
@@ -554,11 +555,20 @@ export function PageView({ id }: { id: string }) {
               aria-label={t("addIcon")}
               disabled={!!page.locked}
               onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
-              className={`relative -ml-1 mb-1 grid size-[72px] place-items-center rounded-md text-[60px] leading-none enabled:hover:bg-hover ${
+              title={page.locked ? undefined : t("changeIcon")}
+              className={`group/icon relative -ml-1 mb-1 grid size-[72px] place-items-center rounded-md text-[60px] leading-none enabled:hover:bg-hover ${
                 page.cover ? "-mt-9" : ""
               }`}
             >
               {page.icon || <PageIcon page={page} size={60} />}
+              {!page.locked && (
+                <span
+                  aria-hidden
+                  className="no-print pointer-events-none absolute inset-0 grid place-items-center rounded-md bg-bg/55 text-muted opacity-0 transition-opacity group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100"
+                >
+                  <Plus size={30} strokeWidth={1.75} />
+                </span>
+              )}
             </button>
           )}
           {!page.locked && (!hasIcon || !page.cover) && (

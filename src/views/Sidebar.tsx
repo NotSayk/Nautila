@@ -218,20 +218,38 @@ function PageRow({
             />
           </span>
         ) : (
-          <button
-            onClick={(e) => {
-              if (selection && e.shiftKey) selection.range(page.id);
-              else if (selection && (e.ctrlKey || e.metaKey)) selection.toggle(page.id);
-              else navigate({ view: "page", id: page.id });
-            }}
-            onAuxClick={(e) => e.button === 1 && useStore.getState().openTab({ view: "page", id: page.id })}
-            onDoubleClick={() => setRenaming(true)}
-            data-page-link
-            className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
-          >
-            <PageIcon page={page} />
-            <span className="truncate">{page.title || t("untitled")}</span>
-          </button>
+          <>
+            <button
+              aria-label={t("changeIcon")}
+              title={t("changeIcon")}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (rowRef.current) setIconAnchor(e.currentTarget.getBoundingClientRect());
+              }}
+              className="group/icon relative -ml-0.5 mr-1.5 grid size-[22px] shrink-0 place-items-center rounded hover:bg-active"
+            >
+              <PageIcon page={page} />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-0 grid place-items-center rounded bg-bg/60 text-muted opacity-0 transition-opacity group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100"
+              >
+                <Plus size={13} strokeWidth={2} />
+              </span>
+            </button>
+            <button
+              onClick={(e) => {
+                if (selection && e.shiftKey) selection.range(page.id);
+                else if (selection && (e.ctrlKey || e.metaKey)) selection.toggle(page.id);
+                else navigate({ view: "page", id: page.id });
+              }}
+              onAuxClick={(e) => e.button === 1 && useStore.getState().openTab({ view: "page", id: page.id })}
+              onDoubleClick={() => setRenaming(true)}
+              data-page-link
+              className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <span className="truncate">{page.title || t("untitled")}</span>
+            </button>
+          </>
         )}
         <span className="flex max-w-0 gap-0.5 overflow-hidden group-focus-within:max-w-16 group-hover:max-w-16 [@media(hover:none)]:max-w-16 [@media(pointer:coarse)]:max-w-24">
           <Menu
