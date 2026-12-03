@@ -34,6 +34,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { countWords, extract, type Extracted } from "../data/extract";
 import { Comments } from "./Comments";
+import { CopyBlockButton } from "./CopyBlock";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
@@ -552,6 +553,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
           getItems={async (query) => filterSuggestionItems(pageItems(), query).slice(0, 12)}
         />
       </BlockNoteView>
+      <CopyBlockButton editor={editor} />
       {editable && !embedded && <div className="no-print h-[24vh] cursor-text" onClick={focusEnd} />}
       {!embedded && !ephemeral && (
         <Comments

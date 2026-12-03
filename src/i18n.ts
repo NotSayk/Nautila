@@ -405,6 +405,8 @@ const fr = {
   shareCreate: "Créer un lien de partage",
   shareCopy: "Copier le lien",
   shareCopied: "Lien copié",
+  copyBlock: "Copier",
+  copied: "Copié",
   shareStop: "Arrêter le partage",
   shareStopConfirm:
     "Arrêter le partage pour tout le monde ? Chacun garde sa copie de la page, mais elle ne se mettra plus à jour.",
@@ -1416,6 +1418,8 @@ const en: typeof fr = {
   shareCreate: "Create share link",
   shareCopy: "Copy link",
   shareCopied: "Link copied",
+  copyBlock: "Copy",
+  copied: "Copied",
   shareStop: "Stop sharing",
   shareStopConfirm: "Stop sharing for everyone? Everyone keeps their copy of the page, but it will no longer update.",
   shareLeave: "Leave the shared page",
