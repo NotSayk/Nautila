@@ -116,6 +116,12 @@ type Drag = {
   end: (commit: boolean) => void;
 };
 
+/**
+ * Écran tactile : pas de survol, et chaque bouton prend la place d'un doigt. Les lignes de l'arbre ne
+ * gardent que « … » (qui propose aussi « Ajouter à l'intérieur »), pour laisser la place aux noms.
+ */
+const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
 /** Choix proposé par les boutons « + » : page libre ou feuille A4 (pensée pour l'impression et le PDF). */
 const newPageItems = (t: (key: Key) => string, create: (layout: PageLayout | null) => void): MenuItem[] => [
   { icon: <FileText size={16} />, label: t("newFreePage"), onClick: () => create(null) },
@@ -165,6 +171,15 @@ function PageRow({
     await useStore.getState().refreshPages();
   };
 
+  /** Nouvelle matière dans un semestre, nouvelle page dans une autre page (dépliée pour la montrer). */
+  const addCourse = async () => {
+    onToggle(page.id, true);
+    await newPage({ parentId: page.id, kind: "course" });
+  };
+  const addNote = (layout: PageLayout | null) => {
+    onToggle(page.id, true);
+    void newPage({ parentId: page.id, kind: "note", layout });
+  };
   return (
     <>
       <div
@@ -188,7 +203,7 @@ function PageRow({
           drag?.end(true);
         }}
         onDragEnd={() => drag?.end(false)}
-        className={`group relative flex h-[30px] items-center rounded-md pr-1.5 font-medium hover:bg-hover ${
+        className={`group relative flex h-[30px] items-center rounded-md pr-1.5 font-medium hover:bg-hover [@media(pointer:coarse)]:h-9 ${
           selection?.ids.has(page.id) ? "bg-accent/15 text-ink" : active ? "bg-hover text-ink" : "text-muted"
         } ${zone === "inside" ? "bg-accent/15" : ""} ${drag?.dragId === page.id ? "opacity-40" : ""}`}
         style={{ paddingLeft: 6 + depth * 12 }}
@@ -259,12 +274,21 @@ function PageRow({
             </button>
           </>
         )}
-        <span className="flex max-w-0 gap-0.5 overflow-hidden group-focus-within:max-w-16 group-hover:max-w-16 [@media(hover:none)]:max-w-16 [@media(pointer:coarse)]:max-w-24">
+        <span className="flex max-w-0 gap-0.5 overflow-hidden group-focus-within:max-w-16 group-hover:max-w-16 [@media(hover:none)]:max-w-16 [@media(pointer:coarse)]:max-w-7">
           <Menu
             label={t("more")}
             className={ROW_ACTION}
             trigger={<MoreHorizontal size={14} />}
             items={[
+              ...(TOUCH && tree
+                ? [
+                    { note: t("addInside") },
+                    ...(page.kind === "semester"
+                      ? [{ icon: <Plus size={16} />, label: t("newCourse"), onClick: () => void addCourse() }]
+                      : newPageItems(t, addNote)),
+                    "separator" as const,
+                  ]
+                : []),
               {
                 icon: <SquarePlus size={16} />,
                 label: t("openInTab"),
@@ -294,23 +318,17 @@ function PageRow({
               <button
                 title={t("newCourse")}
                 aria-label={t("addInside")}
-                onClick={async () => {
-                  onToggle(page.id, true);
-                  await newPage({ parentId: page.id, kind: "course" });
-                }}
-                className={ROW_ACTION}
+                onClick={() => void addCourse()}
+                className={`${ROW_ACTION} [@media(pointer:coarse)]:hidden`}
               >
                 <Plus size={14} />
               </button>
             ) : (
               <Menu
                 label={t("addInside")}
-                className={ROW_ACTION}
+                className={`${ROW_ACTION} [@media(pointer:coarse)]:hidden`}
                 trigger={<Plus size={14} />}
-                items={newPageItems(t, (layout) => {
-                  onToggle(page.id, true);
-                  void newPage({ parentId: page.id, kind: "note", layout });
-                })}
+                items={newPageItems(t, addNote)}
               />
             ))}
         </span>
@@ -587,7 +605,7 @@ export function Sidebar() {
         aria-hidden={!sidebarOpen}
         aria-label="Nautila"
         style={{ "--side-w": `${width}px` } as React.CSSProperties}
-        className={`group/side fixed inset-y-0 left-0 z-40 flex w-(--side-w) max-w-[85vw] shrink-0 flex-col bg-panel shadow-[inset_-1px_0_0_var(--color-line)] duration-200 md:relative md:max-w-none ${
+        className={`group/side fixed inset-y-0 left-0 z-40 flex w-(--side-w) max-w-[85vw] shrink-0 flex-col max-md:w-[min(calc(100vw-3rem),26rem)] max-md:max-w-none bg-panel shadow-[inset_-1px_0_0_var(--color-line)] duration-200 md:relative md:max-w-none ${
           resizing ? "transition-none" : "transition-[translate,margin]"
         } ${sidebarOpen ? "" : "-translate-x-full md:-ml-(--side-w)"}`}
       >
