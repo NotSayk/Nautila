@@ -37,7 +37,7 @@ export function Modal({
   }, []);
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center bg-black/40 p-4 ${
+      className={`nt-fade fixed inset-0 z-50 flex justify-center bg-black/40 p-4 ${
         position === "top" ? "items-start pt-[14vh]" : "items-center"
       }`}
       onClick={onClose}
@@ -50,7 +50,7 @@ export function Modal({
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         tabIndex={-1}
-        className={`max-w-full rounded-xl bg-pop shadow-pop ${className}`}
+        className={`nt-dialog max-w-full rounded-xl bg-pop shadow-pop ${className}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key !== "Tab") return;

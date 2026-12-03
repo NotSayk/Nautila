@@ -336,19 +336,23 @@ function PageRow({
       {iconAnchor && (
         <IconPicker anchor={iconAnchor} page={page} onClose={() => setIconAnchor(null)} onChange={saveIcon} />
       )}
-      {expanded &&
-        kids.map((k) => (
-          <PageRow
-            key={k.id}
-            page={k}
-            depth={depth + 1}
-            tree={tree}
-            open={open}
-            onToggle={onToggle}
-            drag={drag}
-            selection={selection}
-          />
-        ))}
+      {expanded && kids.length > 0 && (
+        // Sous-pages dépliées : elles glissent en place.
+        <div className="nt-expand">
+          {kids.map((k) => (
+            <PageRow
+              key={k.id}
+              page={k}
+              depth={depth + 1}
+              tree={tree}
+              open={open}
+              onToggle={onToggle}
+              drag={drag}
+              selection={selection}
+            />
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -597,7 +601,7 @@ export function Sidebar() {
   return (
     <>
       {sidebarOpen && (
-        <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />
+        <div className="nt-fade fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
       <aside
         // Fermée, elle n'est que décalée hors écran : inert la retire du clavier et des lecteurs d'écran.

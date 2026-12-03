@@ -1143,10 +1143,60 @@ body.resizing-sidebar {
 .nt-menu-row:focus-visible .nt-chevron {
   transform: translateX(2px);
 }
+/* Fenêtres, changement de page, messages, sous-pages dépliées. */
+@keyframes nt-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes nt-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+@keyframes nt-page {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes nt-toast {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+@keyframes nt-expand {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.nt-fade {
+  animation: nt-fade 160ms ease-out;
+}
+.nt-dialog {
+  animation: nt-dialog 220ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.nt-page {
+  animation: nt-page 240ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.nt-toast {
+  animation: nt-toast 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.nt-expand {
+  animation: nt-expand 180ms ease-out;
+}
 @media (prefers-reduced-motion: reduce) {
   .nt-pop,
   .nt-slide-in,
-  .nt-slide-back {
+  .nt-slide-back,
+  .nt-fade,
+  .nt-dialog,
+  .nt-page,
+  .nt-toast,
+  .nt-expand {
     animation: none;
   }
   .nt-menu-row .nt-chevron {

@@ -208,7 +208,11 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {route.view !== "view" && <Tabs />}
         {route.view !== "view" && <CloudHint />}
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        {/* Chaque vue apparaît en fondu quand on change de page ou d'onglet. */}
+        <main
+          key={`${tab}:${route.view}:${"id" in route ? route.id : ""}`}
+          className="nt-page min-h-0 min-w-0 flex-1 overflow-y-auto"
+        >
           <StorageBanner persistent={status.persistent} blocked={status.blocked} />
           {route.view === "home" && <Dashboard />}
           {route.view === "page" && <PageView key={`${tab}:${route.id}`} id={route.id} />}

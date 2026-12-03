@@ -82,8 +82,9 @@ export function Toast() {
   if (!toast) return null;
   return (
     <div
+      key={toast.message}
       role="status"
-      className="fixed bottom-5 left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg bg-ink px-4 py-2.5 text-bg shadow-pop"
+      className="nt-toast fixed bottom-5 left-1/2 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg bg-ink px-4 py-2.5 text-bg shadow-pop"
     >
       <span className="min-w-0">{toast.message}</span>
       {toast.action && (

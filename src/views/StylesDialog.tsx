@@ -655,7 +655,7 @@ export function StylesDialog() {
         </div>
 
         {current && draft ? (
-          <div className="min-w-0 flex-1 overflow-y-auto p-4">
+          <div key={current.id} className="nt-fade min-w-0 flex-1 overflow-y-auto p-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={draft.name}
