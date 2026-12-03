@@ -65,7 +65,15 @@ import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle,
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
 import { IconPicker } from "./IconPicker";
-import { EXPORT_SELECTORS, pageStyle, styleBands, styleCss, styleScope } from "../data/styles";
+import {
+  createStyle,
+  EXPORT_SELECTORS,
+  pageStyle,
+  styleBands,
+  styleCss,
+  styleScope,
+  updateStyle,
+} from "../data/styles";
 import {
   cachedPrintSettings,
   loadPrintSettings,
@@ -242,6 +250,24 @@ export function PageView({ id }: { id: string }) {
   const tags = pageTags(page);
   const textStyle = pageStyle(page.style_id, styles);
   const hasIcon = !!(page.icon || page.icon_glyph || page.icon_color);
+  /**
+   * Légende sur chaque image qui n'en a pas, et numérotation « Figure N : » dans le style de la page
+   * (activée dans son style, ou un style « Légendes numérotées » si la page n'en a pas).
+   */
+  const addCaptions = async () => {
+    const n = editor.current?.addCaptions(t("captionPlaceholder")) ?? 0;
+    if (!textStyle?.config.figures) {
+      const figures = { label: t("figDefault") };
+      if (textStyle) await updateStyle(textStyle.id, { config: { ...textStyle.config, figures } });
+      else {
+        const name = t("figuresStyleName");
+        const existing = styles.find((s) => s.name === name && s.config.figures);
+        await saveMeta({ style_id: existing?.id ?? (await createStyle(name, { figures })) });
+      }
+      await refreshPages();
+    }
+    notify(n ? t("captionsAdded").replace("{n}", String(n)) : t("captionsNone"));
+  };
   const saveTags = (next: string[]) => saveMeta({ tags: next.length ? JSON.stringify(next) : null });
 
   const trail: PageMeta[] = [];
@@ -437,6 +463,11 @@ export function PageView({ id }: { id: string }) {
                   ...(isDatabase
                     ? []
                     : [
+                        {
+                          icon: <ImagePlus size={16} />,
+                          label: t("addCaptions"),
+                          onClick: () => void addCaptions(),
+                        },
                         "separator" as const,
                         { note: t("pageLayout") },
                         {

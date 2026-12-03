@@ -32,6 +32,29 @@ describe("pagination des feuilles", () => {
     expect(stageSize(1, two)).toEqual({ width: 600, height: 1000 });
   });
 
+  it("fait changer de feuille ensemble une image flottante et ce qui l'entoure", () => {
+    const { pages, moves } = paginate([block("a", 0, 600), block("img", 610, 400), block("p", 610, 80), block("q", 690, 80)], g);
+    expect(pages).toBe(2);
+    const dy = 1000 + SHEET_GAP - 610;
+    expect(moves).toEqual([
+      { id: "img", dx: 0, dy },
+      { id: "p", dx: 0, dy },
+      { id: "q", dx: 0, dy },
+    ]);
+  });
+
+  it("garde à côté de l'image flottante le paragraphe qui l'entoure", () => {
+    // Image flottante de 300 px, puis deux paragraphes qui commencent à sa hauteur.
+    const blocks = [block("img", 0, 300), block("p1", 0, 120), block("p2", 120, 120)];
+    expect(paginate(blocks, g)).toEqual({ pages: 1, moves: [] });
+    // Sur la deuxième feuille, le décalage est le même pour l'image et ce qui l'entoure.
+    const later = paginate([block("a", 0, 700), block("img", 710, 300), block("p", 710, 100)], g);
+    expect(later.moves).toEqual([
+      { id: "img", dx: 0, dy: 1000 + SHEET_GAP - 710 },
+      { id: "p", dx: 0, dy: 1000 + SHEET_GAP - 710 },
+    ]);
+  });
+
   it("laisse déborder un bloc plus haut qu'une feuille, la suite reprend après lui", () => {
     // 1700 px depuis le haut de la feuille 1 : 800 de texte, 228 entre les deux zones, reste 672 sur la feuille 2.
     const { pages, moves } = paginate([block("big", 0, 1700), block("after", 1700, 100)], g);

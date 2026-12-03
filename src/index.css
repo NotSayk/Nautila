@@ -908,6 +908,11 @@ body.resizing-sidebar {
   font-size: var(--sheet-font);
 }
 /* Zone « cliquer pour écrire à la fin » : remplacée par un clic sur la feuille. */
+/* Une image tient toujours sur une feuille (légende comprise). */
+.sheet-flow .bn-visual-media {
+  max-height: calc(var(--sheet-content-h) - 5em);
+  object-fit: contain;
+}
 .sheet-flow .editor-tail {
   display: none;
 }
@@ -916,4 +921,32 @@ body.resizing-sidebar {
     padding: 0 !important;
     overflow: visible !important;
   }
+}
+
+/* Habillage d'une image : elle flotte à gauche ou à droite, les paragraphes suivants l'entourent */
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-float]) {
+  width: fit-content;
+  max-width: 50%;
+  margin-top: 0.2em;
+  margin-bottom: 0.4em;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-float="left"]) {
+  float: left;
+  margin-right: 1.2em;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-float="right"]) {
+  float: right;
+  margin-left: 1.2em;
+}
+/* Les paragraphes (flex = contexte de formatage indépendant) passeraient à côté sans entourer l'image. */
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-float])
+  ~ .bn-block-outer
+  > .bn-block
+  > .bn-block-content[data-content-type="paragraph"] {
+  display: block;
+}
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="table"]),
+.bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="divider"]) {
+  clear: both;
 }

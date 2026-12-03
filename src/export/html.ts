@@ -386,7 +386,8 @@ function renderImage(b: ExportBlock, ctx: Ctx): string {
   const width = Number(b.props?.previewWidth);
   const align = b.props?.textAlignment;
   const name = String(b.props?.name ?? "");
-  return `<figure class="image${align === "center" ? " center" : align === "right" ? " right" : ""}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
+  const float = b.props?.float === "left" || b.props?.float === "right" ? ` float-${b.props.float}` : "";
+  return `<figure class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
 }
 
 /** Audio ou vidéo : le lecteur à l'écran, le nom du fichier à l'impression. */
@@ -822,6 +823,11 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .page figure.right img { margin-left: auto; }
 .page figure.center figcaption { text-align: center; }
 .page figcaption { margin-top: 6px; color: #787774; font-size: 0.875em; }
+/* Habillage : l'image flotte, le texte qui suit l'entoure */
+.page figure.float-left, .page figure.float-right { max-width: 50%; margin-top: 0.2em; margin-bottom: 0.6em; }
+.page figure.float-left { float: left; margin-right: 1.2em; }
+.page figure.float-right { float: right; margin-left: 1.2em; }
+.page h1, .page h2, .page h3, .page hr, .page table { clear: both; }
 .media audio, .media video { display: block; width: 100%; max-width: 100%; }
 .math-block { position: relative; margin: 0.8em 0; padding: 4px 3.5em; overflow-x: auto; text-align: center; }
 .eq-number { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); color: #787774; }

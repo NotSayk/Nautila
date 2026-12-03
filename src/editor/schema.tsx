@@ -1,4 +1,14 @@
-import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs, defaultInlineContentSpecs } from "@blocknote/core";
+import {
+  BlockNoteSchema,
+  createBlockSpec,
+  createCodeBlockSpec,
+  createImageBlockConfig,
+  defaultBlockSpecs,
+  defaultInlineContentSpecs,
+  imageParse,
+  imageRender,
+  imageToExternalHTML,
+} from "@blocknote/core";
 import { codeBlockOptions } from "./highlight";
 import { withMultiColumn } from "@blocknote/xl-multi-column";
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
@@ -192,6 +202,24 @@ codeBlock.implementation.render = function (block, editor) {
   return renderCode.call(this, fixed, editor);
 };
 
+// Image de BlockNote, avec en plus l'habillage (« float » : l'image à gauche ou à droite, le texte
+// autour). Rotation et rognage produisent une nouvelle image (voir ImageTools.tsx).
+type ImageConfig = ReturnType<Extract<typeof createImageBlockConfig, (options: never) => unknown>>;
+const imageConfig = (createImageBlockConfig as (options: object) => ImageConfig)({});
+const imagePropSchema = { ...imageConfig.propSchema, float: { default: "" } } as const;
+/* eslint-disable @typescript-eslint/no-explicit-any -- les fonctions de BlockNote sont typées pour son image d'origine */
+const ImageBlock = createBlockSpec(
+  { type: "image" as const, propSchema: imagePropSchema, content: "none" as const },
+  {
+    meta: { fileBlockAccept: ["image/*"] },
+    parse: imageParse({}) as any,
+    render: imageRender({}) as any,
+    toExternalHTML: imageToExternalHTML({}) as any,
+    runsBefore: ["file"],
+  },
+);
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 const Callout = createReactBlockSpec(
   { type: "callout", propSchema: { icon: { default: "💡" } }, content: "inline" },
   {
@@ -303,6 +331,7 @@ export const schema = withMultiColumn(
   BlockNoteSchema.create({
     blockSpecs: {
       ...defaultBlockSpecs,
+      image: ImageBlock(),
       codeBlock,
       mathBlock: MathBlock(),
       flashcard: Flashcard(),

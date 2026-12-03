@@ -192,6 +192,7 @@ export function SheetStage({
                 width: geometry.width - m.left - m.right,
                 "--page-pad": "0px",
                 "--sheet-font": `${fontSize}pt`,
+                "--sheet-content-h": `${geometry.height - m.top - m.bottom}px`,
               } as React.CSSProperties
             }
           >

@@ -6,7 +6,10 @@ import { BlockNoteView } from "@blocknote/mantine";
 import "@blocknote/mantine/style.css";
 import "@blocknote/core/fonts/inter.css";
 import {
+  FormattingToolbar,
+  FormattingToolbarController,
   getDefaultReactSlashMenuItems,
+  getFormattingToolbarItems,
   SuggestionMenuController,
   useCreateBlockNote,
   type DefaultReactSuggestionItem,
@@ -35,6 +38,7 @@ import * as Y from "yjs";
 import { countWords, extract, type Extracted } from "../data/extract";
 import { Comments } from "./Comments";
 import { CopyBlockButton } from "./CopyBlock";
+import { CropHost, ImageToolbarButtons } from "./ImageTools";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
@@ -102,6 +106,16 @@ function releaseDoc(doc: Y.Doc, awareness: Awareness) {
   );
 }
 
+/** Entrées regroupées (ordre du premier élément de chaque groupe) : un groupe n'apparaît qu'une fois. */
+function byGroup<T extends { group?: string }>(items: T[]): T[] {
+  const order = new Map<string | undefined, number>();
+  for (const item of items) if (!order.has(item.group)) order.set(item.group, order.size);
+  return items
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => order.get(a.item.group)! - order.get(b.item.group)! || a.i - b.i)
+    .map((x) => x.item);
+}
+
 export type PageEditorHandle = {
   /** Markdown du contenu, ou des blocs donnés (préparés pour l'export). */
   toMarkdown: (blocks?: unknown[]) => string;
@@ -119,6 +133,8 @@ export type PageEditorHandle = {
   bodyText: () => string;
   /** État Yjs courant, en base64. */
   docState: () => string;
+  /** Donne la légende `text` aux images qui n'en ont pas ; renvoie leur nombre. */
+  addCaptions: (text: string) => number;
 };
 
 type Props = {
@@ -262,6 +278,22 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         editor.focus();
       },
       focusEnd: () => focusEnd(),
+      addCaptions: (text) => {
+        const targets: string[] = [];
+        const walk = (blocks: typeof editor.document) => {
+          for (const b of blocks) {
+            const props = b.props as { url?: string; caption?: string };
+            if (b.type === "image" && props.url && !props.caption?.trim()) targets.push(b.id);
+            walk(b.children);
+          }
+        };
+        walk(editor.document);
+        if (targets.length)
+          editor.transact(() => {
+            for (const id of targets) editor.updateBlock(id, { props: { caption: text } } as never);
+          });
+        return targets.length;
+      },
       bodyText: () => extract(editor.document as never).body,
       docState: () => toBase64(Y.encodeStateAsUpdate(doc)),
       wordCount: () => countWords(editor.document as never),
@@ -544,11 +576,27 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
 
   return (
     <SyncChain.Provider value={syncChain}>
-      <BlockNoteView editor={editor} editable={editable} theme={dark ? "dark" : "light"} slashMenu={false}>
+      <BlockNoteView
+        editor={editor}
+        editable={editable}
+        theme={dark ? "dark" : "light"}
+        slashMenu={false}
+        formattingToolbar={false}
+      >
+        <FormattingToolbarController
+          formattingToolbar={() => (
+            <FormattingToolbar>
+              {[...getFormattingToolbarItems(), <ImageToolbarButtons key="imageTools" />]}
+            </FormattingToolbar>
+          )}
+        />
         <SuggestionMenuController
           triggerCharacter="/"
           getItems={async (query) =>
-            filterSuggestionItems([...getDefaultReactSlashMenuItems(editor), ...layoutItems(), ...studyItems()], query)
+            filterSuggestionItems(
+              byGroup([...getDefaultReactSlashMenuItems(editor), ...layoutItems(), ...studyItems()]),
+              query,
+            )
           }
         />
         <SuggestionMenuController
@@ -557,6 +605,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         />
       </BlockNoteView>
       <CopyBlockButton editor={editor} />
+      <CropHost />
       {editable && !embedded && <div className="editor-tail no-print h-[24vh] cursor-text" onClick={focusEnd} />}
       {!embedded && !ephemeral && (
         <Comments

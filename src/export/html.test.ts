@@ -91,7 +91,7 @@ const BLOCKS: ExportBlock[] = [
   {
     id: "img",
     type: "image",
-    props: { url: "nautila-file:img", caption: "Légende", previewWidth: 300, textAlignment: "center" },
+    props: { url: "nautila-file:img", caption: "Légende", previewWidth: 300, textAlignment: "center", float: "left" },
   },
   { id: "img2", type: "image", props: { url: "" } },
   { id: "aud", type: "audio", props: { url: "nautila-file:aud", name: "cours.webm" } },
@@ -256,6 +256,8 @@ describe("renderPageHtml", () => {
   it("intègre images et audio en data:, et décrit les fichiers joints", () => {
     expect(html).toContain(`<img src="data:image/png;base64,${PNG}" alt="Légende" style="width:300px">`);
     expect(html).toContain("<figcaption>Légende</figcaption>");
+    // Habillage : l'image flotte, le texte l'entoure.
+    expect(html).toContain('<figure class="image center float-left">');
     expect(html).toContain('<audio controls preload="metadata" src="data:audio/webm;base64,AAAA">');
     expect(html).toContain("Enregistrement audio");
     expect(html).toContain('href="data:application/msword;base64,AAAA" download="plan.docx"');

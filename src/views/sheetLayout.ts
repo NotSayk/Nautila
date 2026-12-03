@@ -35,6 +35,23 @@ export function stageSize(pages: number, g: SheetGeometry) {
 }
 
 /**
+ * Blocs qui se chevauchent verticalement (une image flottante et les paragraphes qui l'entourent) :
+ * ils changent de feuille ensemble, comme un seul bloc.
+ */
+function groups(blocks: FlowBlock[]): { ids: string[]; top: number; height: number }[] {
+  const out: { ids: string[]; top: number; height: number }[] = [];
+  for (const b of blocks) {
+    const last = out[out.length - 1];
+    // 1 px de tolérance : arrondis et marges fusionnées.
+    if (last && b.top < last.top + last.height - 1) {
+      last.ids.push(b.id);
+      last.height = Math.max(last.height, b.top + b.height - last.top);
+    } else out.push({ ids: [b.id], top: b.top, height: b.height });
+  }
+  return out;
+}
+
+/**
  * Répartit les blocs sur les feuilles : un bloc qui dépasserait le bas de la zone de texte passe en
  * haut de la feuille suivante (sans l'espace qui le précédait). Un bloc plus haut qu'une feuille
  * entière reste où il commence et déborde ; le suivant reprend après lui.
@@ -45,25 +62,26 @@ export function paginate(blocks: FlowBlock[], g: SheetGeometry): { pages: number
   const deadZone = g.margins.bottom + SHEET_GAP + g.margins.top;
   const moves: Move[] = [];
   let page = 0;
-  let cursor = 0;
-  let prevBottom = 0;
-  for (const b of blocks) {
-    let y = cursor + Math.max(0, b.top - prevBottom);
-    if (y + b.height > contentH && cursor > 0) {
+  /** Écart entre la position naturelle d'un bloc et sa position sur la feuille courante. */
+  let shift = 0;
+  for (const b of groups(blocks)) {
+    let y = Math.max(0, b.top - shift);
+    if (y + b.height > contentH && y > 0) {
       page++;
       y = 0;
     }
+    shift = b.top - y;
     const origin = sheetOrigin(page, g);
-    const dx = origin.x;
-    const dy = origin.y + y - b.top;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) moves.push({ id: b.id, dx: Math.round(dx), dy: Math.round(dy) });
-    cursor = y + b.height;
-    prevBottom = b.top + b.height;
+    const dx = Math.round(origin.x);
+    const dy = Math.round(origin.y + y - b.top);
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) for (const id of b.ids) moves.push({ id, dx, dy });
     // Débordement d'un bloc trop haut : la suite reprend sur la feuille où il se termine.
-    while (cursor > contentH) {
-      const rest = cursor - contentH - deadZone;
+    let bottom = y + b.height;
+    while (bottom > contentH) {
+      const rest = bottom - contentH - deadZone;
       page++;
-      cursor = Math.max(0, rest);
+      shift += contentH + deadZone + Math.min(0, rest);
+      bottom = Math.max(0, rest);
     }
   }
   return { pages: page + 1, moves };
