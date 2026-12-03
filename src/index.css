@@ -1106,3 +1106,50 @@ body.resizing-sidebar {
 .nt-fontSize .mantine-Button-label {
   max-width: 5.5em;
 }
+
+/* Menus et panneaux : apparition, et glissement quand on entre dans un sous-menu ou qu'on en revient. */
+@keyframes nt-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+@keyframes nt-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes nt-slide-back {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+.nt-pop {
+  animation: nt-pop 140ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  transform-origin: top center;
+}
+.nt-slide-in {
+  animation: nt-slide-in 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.nt-slide-back {
+  animation: nt-slide-back 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.nt-menu-row .nt-chevron {
+  transition: transform 150ms ease;
+}
+.nt-menu-row:hover .nt-chevron,
+.nt-menu-row:focus-visible .nt-chevron {
+  transform: translateX(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nt-pop,
+  .nt-slide-in,
+  .nt-slide-back {
+    animation: none;
+  }
+  .nt-menu-row .nt-chevron {
+    transition: none;
+  }
+}

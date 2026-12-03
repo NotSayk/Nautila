@@ -136,6 +136,15 @@ export function Popover({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  // Contenu qui change de hauteur (sous-menu) : la position est recalculée.
+  const [contentHeight, setContentHeight] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setContentHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   // Jamais plus large que la fenêtre (marge de 8 px de chaque côté).
   const fit = Math.min(width, innerWidth - 16);
 
@@ -149,7 +158,7 @@ export function Popover({
       // Bascule au-dessus de l'ancre s'il n'y a pas la place en dessous.
       top: below + height > innerHeight - 8 ? Math.max(8, anchor.top - height - 4) : below,
     });
-  }, [anchor, fit, align, viewport]);
+  }, [anchor, fit, align, viewport, contentHeight]);
 
   return createPortal(
     <div className="fixed inset-0 z-50" onClick={onClose}>
@@ -158,7 +167,7 @@ export function Popover({
         role={role}
         onClick={(e) => e.stopPropagation()}
         style={{ width: fit, maxHeight: "calc(100dvh - 16px)", ...(pos ?? { top: 0, left: 0, opacity: 0 }) }}
-        className="fixed overflow-y-auto rounded-lg bg-pop p-1 text-sm shadow-pop"
+        className="nt-pop fixed overflow-y-auto overflow-x-hidden rounded-lg bg-pop p-1 text-sm shadow-pop"
       >
         {children}
       </div>
@@ -175,12 +184,21 @@ export type MenuItem =
   | "separator";
 
 /** Liste d'entrées de menu : le focus arrive sur la première, les flèches le déplacent. */
-function MenuList({ children, onBack }: { children: React.ReactNode; onBack?: () => void }) {
+function MenuList({
+  children,
+  onBack,
+  className = "",
+}: {
+  children: React.ReactNode;
+  onBack?: () => void;
+  className?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus(), []);
   return (
     <div
       ref={ref}
+      className={className}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" && onBack) {
           e.preventDefault();
@@ -229,14 +247,22 @@ export function Menu({
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   /** Sous-menu ouvert (indice dans `items`), ou la liste principale. */
-  const [sub, setSub] = useState<number | null>(null);
+  const [sub, setSubState] = useState<number | null>(null);
+  /** Sens de la dernière navigation : le contenu glisse depuis la droite (sous-menu) ou la gauche (retour). */
+  const [dir, setDir] = useState<"in" | "out" | null>(null);
+  const setSub = (next: number | null) => {
+    setDir(next === null ? "out" : "in");
+    setSubState(next);
+  };
   const close = () => {
     setAnchor(null);
-    setSub(null);
+    setSubState(null);
+    setDir(null);
   };
   const open = sub !== null ? items[sub] : null;
   const shown = open && typeof open === "object" && "items" in open ? open : null;
-  const row = "flex min-h-7 w-full items-center gap-2 rounded px-2 py-1 text-left leading-snug hover:bg-hover";
+  const row =
+    "nt-menu-row flex min-h-7 w-full items-center gap-2 rounded px-2 py-1 text-left leading-snug transition-colors duration-100 hover:bg-hover";
   return (
     <>
       <button
@@ -250,7 +276,11 @@ export function Menu({
       </button>
       {anchor && (
         <Popover anchor={anchor} onClose={close} width={256} align={align} role="menu">
-          <MenuList key={sub ?? -1} onBack={shown ? () => setSub(null) : undefined}>
+          <MenuList
+            key={sub ?? -1}
+            onBack={shown ? () => setSub(null) : undefined}
+            className={dir === "in" ? "nt-slide-in" : dir === "out" ? "nt-slide-back" : ""}
+          >
             {shown && (
               <>
                 <button role="menuitem" onClick={() => setSub(null)} className={`${row} font-medium`}>
@@ -272,7 +302,7 @@ export function Menu({
                   {item.icon && <span className="text-muted">{item.icon}</span>}
                   <span className="flex-1">{item.label}</span>
                   {item.value && <span className="max-w-[45%] truncate text-xs text-faint">{item.value}</span>}
-                  <ChevronRight size={14} className="shrink-0 text-faint" />
+                  <ChevronRight size={14} className="nt-chevron shrink-0 text-faint" />
                 </button>
               ) : (
                 <button

@@ -23,6 +23,15 @@ export type InkStroke = {
 };
 
 export const INK_COLORS = ["#e03e3e", "#2f6fdf", "#0f7b6c", "#37352f", "#f5c518"] as const;
+/** Nuancier complet (bouton « Plus de couleurs » de la barre de dessin), en plus d'une couleur au choix. */
+// prettier-ignore
+export const INK_PALETTE = [
+  "#000000", "#37352f", "#787774", "#c7c6c4", "#ffffff",
+  "#7f1d1d", "#e03e3e", "#f43f5e", "#ec4899", "#f9a8d4",
+  "#9a3412", "#f97316", "#f59e0b", "#f5c518", "#fde68a",
+  "#365314", "#84cc16", "#22c55e", "#0f7b6c", "#14b8a6",
+  "#1e3a8a", "#2f6fdf", "#06b6d4", "#6366f1", "#9333ea",
+] as const;
 export const INK_WIDTH: Record<InkTool, number> = { pen: 2.5, highlighter: 14, arrow: 2.5 };
 
 const HEX = /^#[0-9a-f]{6}$/i;

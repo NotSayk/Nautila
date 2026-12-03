@@ -1,4 +1,4 @@
-import { Check, Eraser, Highlighter, MoveUpRight, Pen, Redo2, Trash2, Undo2 } from "lucide-react";
+import { Check, Eraser, Highlighter, MoveUpRight, Palette, Pen, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Y from "yjs";
@@ -9,6 +9,7 @@ import {
   cleanStroke,
   hitStroke,
   INK_COLORS,
+  INK_PALETTE,
   INK_WIDTH,
   inkArray,
   nearestBlock,
@@ -86,6 +87,8 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
   const [layout, setLayout] = useState<Map<string, Box>>(new Map());
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState<string>(INK_COLORS[0]);
+  /** Nuancier ouvert au-dessus de la barre. */
+  const [palette, setPalette] = useState(false);
   const [live, setLive] = useState<Live | null>(null);
   const drawing = useRef<Live | null>(null);
   const erasing = useRef(false);
@@ -242,6 +245,12 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
     ["arrow", <MoveUpRight size={17} />, t("drawArrow")],
     ["eraser", <Eraser size={17} />, t("drawEraser")],
   ];
+  /** Choisit une couleur ; l'outil gomme repasse au stylo. Un clic dans le nuancier le referme. */
+  const pick = (c: string, closePalette: boolean) => {
+    setColor(c);
+    if (tool === "eraser") setTool("pen");
+    if (closePalette) setPalette(false);
+  };
   const button = "grid size-8 place-items-center rounded-md text-muted hover:bg-hover disabled:opacity-40";
 
   return (
@@ -268,8 +277,48 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
           <div
             role="toolbar"
             aria-label={t("draw")}
-            className="no-print fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-line bg-bg p-1 shadow-lg"
+            className="no-print fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line bg-bg p-1 shadow-lg"
           >
+            {palette && (
+              <div
+                role="group"
+                aria-label={t("drawMoreColors")}
+                className="nt-pop absolute bottom-full left-1/2 mb-2 w-[232px] -translate-x-1/2 rounded-xl border border-line bg-bg p-2 shadow-lg"
+              >
+                <div className="grid grid-cols-5 gap-1">
+                  {INK_PALETTE.map((c) => (
+                    <button
+                      key={c}
+                      title={c}
+                      aria-label={`${t("drawColor")} ${c}`}
+                      aria-pressed={color === c}
+                      onClick={() => pick(c, true)}
+                      className="grid size-10 place-items-center rounded-md hover:bg-hover"
+                    >
+                      <span
+                        className={`size-6 rounded-full shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] transition-transform hover:scale-110 ${
+                          color === c ? "ring-2 ring-accent ring-offset-2 ring-offset-bg" : ""
+                        }`}
+                        style={{ background: c }}
+                      />
+                    </button>
+                  ))}
+                </div>
+                <label className="mt-2 flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover">
+                  <span
+                    className="size-6 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]"
+                    aria-hidden
+                  />
+                  {t("drawCustomColor")}
+                  <input
+                    type="color"
+                    value={/^#[0-9a-f]{6}$/i.test(color) ? color : "#000000"}
+                    onChange={(e) => pick(e.target.value, false)}
+                    className="ml-auto h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                </label>
+              </div>
+            )}
             {tools.map(([id, icon, label]) => (
               <button
                 key={id}
@@ -294,10 +343,7 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
                 title={t("drawColor")}
                 aria-label={`${t("drawColor")} ${c}`}
                 aria-pressed={color === c}
-                onClick={() => {
-                  setColor(c);
-                  if (tool === "eraser") setTool("pen");
-                }}
+                onClick={() => pick(c, true)}
                 className="grid size-8 place-items-center rounded-md hover:bg-hover"
               >
                 <span
@@ -306,7 +352,21 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
                 />
               </button>
             ))}
-            <span className="mx-1 h-5 w-px bg-line" />
+            {/* Plus de couleurs : la pastille montre la couleur choisie dans le nuancier. */}
+            <button
+              title={t("drawMoreColors")}
+              aria-label={t("drawMoreColors")}
+              aria-expanded={palette}
+              onClick={() => setPalette((v) => !v)}
+              className={`${button} ${palette ? "bg-hover" : ""}`}
+            >
+              {(INK_COLORS as readonly string[]).includes(color) ? (
+                <Palette size={17} />
+              ) : (
+                <span className="size-4 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg" style={{ background: color }} />
+              )}
+            </button>
+            <span className="mx-1 h-5 w-px bg-line max-sm:hidden" />
             <button title={t("drawUndo")} aria-label={t("drawUndo")} onClick={() => undo?.undo()} className={button}>
               <Undo2 size={17} />
             </button>
