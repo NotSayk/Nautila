@@ -25,6 +25,7 @@ const SHORTCUTS: [Key, [Key, string][]][] = [
       ["scCloseTab", "{mod} {alt} W"],
       ["scSwitchTab", "{mod} {alt} ← / →"],
       ["scHistory", "{alt} ← / {alt} →"],
+      ["scPrint", "{mod} P"],
       ["scHelp", "{mod} /"],
       ["scDeletePage", "{del}"],
       ["scRestorePage", "{mod} Z"],

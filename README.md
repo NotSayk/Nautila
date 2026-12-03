@@ -236,7 +236,7 @@ Outils exposés : `search_notes`, `list_pages`, `read_page`, `create_flashcards`
 ## Raccourcis
 
 `Ctrl K` rechercher ou changer de page · `Ctrl Alt N` nouvelle page · `Ctrl \` barre latérale ·
-`Ctrl Maj L` thème · `Ctrl /` liste complète des raccourcis.
+`Ctrl Maj L` thème · `Ctrl P` imprimer ou PDF (fenêtre de Nautila) · `Ctrl /` liste complète des raccourcis.
 
 ## Architecture
 

@@ -188,6 +188,18 @@ export function PageView({ id }: { id: string }) {
   const [columns, setColumns] = useState(storedColumns);
   const [printSettings, setPrintSettings] = useState(cachedPrintSettings);
   const [printOpen, setPrintOpen] = useState(false);
+  // Ctrl+P (⌘P) ouvre la fenêtre d'impression de Nautila au lieu de celle du navigateur, qui
+  // imprimerait l'interface de l'application.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "p") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPrintOpen(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   const iconRef = useRef<HTMLButtonElement>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
