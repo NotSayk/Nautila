@@ -142,15 +142,15 @@ export function Dashboard() {
         {recent.length === 0 ? (
           <p className="mb-10 rounded-xl bg-panel px-4 py-6 text-center text-muted">{t("noRecent")}</p>
         ) : (
-          <div className="-mx-1 mb-10 flex gap-4 overflow-x-auto px-1 pb-2">
+          // Marge autour des cartes : la rangée défilante rognerait sinon leur contour et leur ombre.
+          <div className="-mx-2 -mt-2 mb-8 flex gap-4 overflow-x-auto px-2 pt-2 pb-4">
             {recent.map((p) => (
               <button
                 key={p.id}
                 onClick={() => navigate({ view: "page", id: p.id })}
                 className="flex h-36 w-36 shrink-0 flex-col overflow-hidden rounded-xl bg-pop text-left shadow-[0_0_0_1px_var(--color-line),0_2px_4px_rgb(0_0_0/0.04)] transition-shadow hover:shadow-[0_0_0_1px_var(--color-line),0_4px_12px_rgb(0_0_0/0.1)]"
               >
-                <span className="h-11 w-full bg-panel" />
-                <span className="-mt-3.5 ml-4">
+                <span className="mt-4 ml-4">
                   <PageIcon page={p} size={26} />
                 </span>
                 <span className="mt-2.5 line-clamp-2 px-4 font-medium leading-5">{p.title || t("untitled")}</span>
