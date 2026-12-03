@@ -769,10 +769,16 @@ export function Sidebar() {
               </>
             }
             items={[
-              { note: t("theme") },
-              { icon: <Monitor size={16} />, label: t("themeSystem"), checked: theme === "system", onClick: () => setTheme("system") },
-              { icon: <Sun size={16} />, label: t("themeLight"), checked: theme === "light", onClick: () => setTheme("light") },
-              { icon: <Moon size={16} />, label: t("themeDark"), checked: theme === "dark", onClick: () => setTheme("dark") },
+              {
+                icon: theme === "dark" ? <Moon size={16} /> : theme === "light" ? <Sun size={16} /> : <Monitor size={16} />,
+                label: t("theme"),
+                value: t(theme === "dark" ? "themeDarkShort" : theme === "light" ? "themeLightShort" : "themeSystemShort"),
+                items: [
+                  { icon: <Monitor size={16} />, label: t("themeSystem"), checked: theme === "system", onClick: () => setTheme("system") },
+                  { icon: <Sun size={16} />, label: t("themeLight"), checked: theme === "light", onClick: () => setTheme("light") },
+                  { icon: <Moon size={16} />, label: t("themeDark"), checked: theme === "dark", onClick: () => setTheme("dark") },
+                ],
+              },
               {
                 icon: <Languages size={16} />,
                 label: t("switchLang"),
@@ -780,23 +786,30 @@ export function Sidebar() {
               },
               "separator",
               {
-                icon: <Download size={16} />,
-                label: t("exportBackup"),
-                onClick: async () =>
-                  download(
-                    `nautila-${new Date().toISOString().slice(0, 10)}.json`,
-                    await exportBackup(),
-                    "application/json",
-                  ),
-              },
-              { icon: <Upload size={16} />, label: t("importBackup"), onClick: () => fileInput.current?.click() },
-              {
                 icon: <Paintbrush size={16} />,
                 label: t("textStyles"),
                 onClick: () => useStore.setState({ stylesOpen: true }),
               },
               { icon: <Users size={16} />, label: t("joinShared"), onClick: () => setJoinOpen(true) },
-              { icon: <FileDown size={16} />, label: t("importDocs"), onClick: () => mdInput.current?.click() },
+              {
+                icon: <Download size={16} />,
+                label: t("dataMenu"),
+                items: [
+                  {
+                    icon: <Download size={16} />,
+                    label: t("exportBackup"),
+                    onClick: async () =>
+                      download(
+                        `nautila-${new Date().toISOString().slice(0, 10)}.json`,
+                        await exportBackup(),
+                        "application/json",
+                      ),
+                  },
+                  { icon: <Upload size={16} />, label: t("importBackup"), onClick: () => fileInput.current?.click() },
+                  "separator",
+                  { icon: <FileDown size={16} />, label: t("importDocs"), onClick: () => mdInput.current?.click() },
+                ],
+              },
               "separator",
               {
                 icon: <Keyboard size={16} />,

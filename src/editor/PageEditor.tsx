@@ -40,7 +40,7 @@ import {
 import { forwardRef, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { countWords, extract, type Extracted } from "../data/extract";
+import { countText, countWords, extract, type Extracted } from "../data/extract";
 import { Comments } from "./Comments";
 import { CopyBlockButton } from "./CopyBlock";
 import { CropHost, ImageToolbarButtons } from "./ImageTools";
@@ -129,6 +129,8 @@ export type PageEditorHandle = {
   toMarkdown: (blocks?: unknown[]) => string;
   applyTemplate: (blocks: NautilaBlock[]) => void;
   wordCount: () => number;
+  /** Mots et caractères de la page. */
+  textStats: () => { words: number; chars: number };
   /** Blocs du contenu, pour l'export. */
   blocks: () => unknown[];
   /** Blocs d'un autre contenu Yjs enregistré (base64), lus avec le même schéma. */
@@ -318,6 +320,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       bodyText: () => extract(editor.document as never).body,
       docState: () => toBase64(Y.encodeStateAsUpdate(doc)),
       wordCount: () => countWords(editor.document as never),
+      textStats: () => countText(editor.document as never),
     }),
     [editor, doc],
   );

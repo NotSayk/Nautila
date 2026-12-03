@@ -104,3 +104,9 @@ export function toFtsQuery(input: string): string {
 export function countWords(blocks: AnyBlock[]): number {
   return extract(blocks, { search: false }).body.split(/\s+/).filter(Boolean).length;
 }
+
+/** Mots et caractères (espaces compris, comme les traitements de texte) du texte d'une page. */
+export function countText(blocks: AnyBlock[]): { words: number; chars: number } {
+  const body = extract(blocks, { search: false }).body.trim();
+  return { words: body.split(/\s+/).filter(Boolean).length, chars: [...body.replace(/\s+/g, " ")].length };
+}

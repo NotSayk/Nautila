@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookOpen, Check, FileText, GraduationCap, PanelLeft, Table2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, FileText, GraduationCap, PanelLeft, Table2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { resolveFileUrl } from "../data/files";
@@ -169,17 +169,29 @@ export function Popover({
 
 export type MenuItem =
   | { icon?: React.ReactNode; label: string; onClick: () => void; danger?: boolean; checked?: boolean }
+  /** Sous-menu : un clic affiche ses entrées à la place (avec un retour), `value` rappelle le choix actuel. */
+  | { icon?: React.ReactNode; label: string; items: MenuItem[]; value?: string }
   | { note: string }
   | "separator";
 
 /** Liste d'entrées de menu : le focus arrive sur la première, les flèches le déplacent. */
-function MenuList({ children }: { children: React.ReactNode }) {
+function MenuList({ children, onBack }: { children: React.ReactNode; onBack?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus(), []);
   return (
     <div
       ref={ref}
       onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" && onBack) {
+          e.preventDefault();
+          onBack();
+          return;
+        }
+        if (e.key === "ArrowRight" && (document.activeElement as HTMLElement | null)?.dataset.submenu) {
+          e.preventDefault();
+          (document.activeElement as HTMLElement).click();
+          return;
+        }
         const items = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
         const at = items.indexOf(document.activeElement as HTMLElement);
         const next =
@@ -216,6 +228,15 @@ export function Menu({
   className?: string;
 }) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  /** Sous-menu ouvert (indice dans `items`), ou la liste principale. */
+  const [sub, setSub] = useState<number | null>(null);
+  const close = () => {
+    setAnchor(null);
+    setSub(null);
+  };
+  const open = sub !== null ? items[sub] : null;
+  const shown = open && typeof open === "object" && "items" in open ? open : null;
+  const row = "flex min-h-7 w-full items-center gap-2 rounded px-2 py-1 text-left leading-snug hover:bg-hover";
   return (
     <>
       <button
@@ -228,30 +249,44 @@ export function Menu({
         {trigger}
       </button>
       {anchor && (
-        <Popover anchor={anchor} onClose={() => setAnchor(null)} width={230} align={align} role="menu">
-          <MenuList>
-            {items.map((item, i) =>
+        <Popover anchor={anchor} onClose={close} width={256} align={align} role="menu">
+          <MenuList key={sub ?? -1} onBack={shown ? () => setSub(null) : undefined}>
+            {shown && (
+              <>
+                <button role="menuitem" onClick={() => setSub(null)} className={`${row} font-medium`}>
+                  <ChevronLeft size={16} className="text-muted" />
+                  <span className="flex-1">{shown.label}</span>
+                </button>
+                <div className="my-1 h-px bg-line" />
+              </>
+            )}
+            {(shown ? shown.items : items).map((item, i) =>
               item === "separator" ? (
                 <div key={i} className="my-1 h-px bg-line" />
               ) : "note" in item ? (
                 <p key={i} className="px-2 py-1 text-xs text-faint">
                   {item.note}
                 </p>
+              ) : "items" in item ? (
+                <button key={i} role="menuitem" data-submenu="1" onClick={() => setSub(i)} className={row}>
+                  {item.icon && <span className="text-muted">{item.icon}</span>}
+                  <span className="flex-1">{item.label}</span>
+                  {item.value && <span className="max-w-[45%] truncate text-xs text-faint">{item.value}</span>}
+                  <ChevronRight size={14} className="shrink-0 text-faint" />
+                </button>
               ) : (
                 <button
                   key={i}
                   role="menuitem"
                   onClick={() => {
-                    setAnchor(null);
+                    close();
                     item.onClick();
                   }}
-                  className={`flex h-7 w-full items-center gap-2 rounded px-2 text-left hover:bg-hover ${
-                    item.danger ? "text-danger" : ""
-                  }`}
+                  className={`${row} ${item.danger ? "text-danger" : ""}`}
                 >
                   {item.icon && <span className={item.danger ? "" : "text-muted"}>{item.icon}</span>}
-                  <span className="flex-1 truncate">{item.label}</span>
-                  {item.checked && <Check size={14} />}
+                  <span className="flex-1">{item.label}</span>
+                  {item.checked && <Check size={14} className="shrink-0" />}
                 </button>
               ),
             )}

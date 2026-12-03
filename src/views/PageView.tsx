@@ -214,7 +214,7 @@ export function PageView({ id }: { id: string }) {
   const [title, setTitle] = useState(page?.title ?? "");
   const [picker, setPicker] = useState<DOMRect | null>(null);
   const [coverPicker, setCoverPicker] = useState<DOMRect | null>(null);
-  const [words, setWords] = useState(0);
+  const [stats, setStats] = useState({ words: 0, chars: 0 });
   const coverInput = useRef<HTMLInputElement>(null);
   const [mentions, setMentions] = useState<PageMeta[]>([]);
   const editor = useRef<PageEditorHandle>(null);
@@ -605,133 +605,173 @@ export function PageView({ id }: { id: string }) {
             >
               <Star size={18} strokeWidth={1.75} className={page.favorite ? "fill-[#f6c050] text-[#f6c050]" : ""} />
             </IconButton>
-            <span onPointerDown={() => setWords(editor.current?.wordCount() ?? 0)}>
+            <span onPointerDown={() => setStats(editor.current?.textStats() ?? { words: 0, chars: 0 })}>
               <Menu
                 label={t("more")}
                 align="right"
                 className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover"
                 trigger={<MoreHorizontal size={18} strokeWidth={1.75} />}
                 items={[
-                  ...FONTS.map(([font, key]) => ({
+                  {
                     icon: <Type size={16} />,
-                    label: t(key),
-                    checked: page.font === font,
-                    onClick: () => saveMeta({ font }),
-                  })),
-                  "separator" as const,
-                  { note: t("textStyle") },
-                  {
-                    icon: <Paintbrush size={16} />,
-                    label: defaultStyle ? `${t("styleDefault")} (${defaultStyle.name})` : t("styleDefault"),
-                    // Aucun style choisi, ou un style supprimé depuis : c'est le style par défaut qui s'applique.
-                    checked: page.style_id !== "none" && !styles.some((s) => s.id === page.style_id),
-                    onClick: () => saveMeta({ style_id: null }),
+                    label: t("stFont"),
+                    value: t(page.font === "serif" ? "fontSerifShort" : page.font === "mono" ? "fontMonoShort" : "fontSansShort"),
+                    items: [
+                      ...FONTS.map(([font, key]) => ({
+                        icon: <Type size={16} />,
+                        label: t(key),
+                        checked: page.font === font,
+                        onClick: () => saveMeta({ font }),
+                      })),
+                    ],
                   },
                   {
                     icon: <Paintbrush size={16} />,
-                    label: t("styleNone"),
-                    checked: page.style_id === "none",
-                    onClick: () => saveMeta({ style_id: "none" }),
-                  },
-                  ...styles.map((s) => ({
-                    icon: <Paintbrush size={16} />,
-                    label: s.name,
-                    checked: page.style_id === s.id,
-                    onClick: () => saveMeta({ style_id: s.id }),
-                  })),
-                  {
-                    icon: <Paintbrush size={16} />,
-                    label: t("manageStyles"),
-                    onClick: () => useStore.setState({ stylesOpen: textStyle?.id ?? true }),
+                    label: t("textStyle"),
+                    value: page.style_id === "none" ? t("styleNone") : (textStyle?.name ?? ""),
+                    items: [
+                      {
+                        icon: <Paintbrush size={16} />,
+                        label: defaultStyle ? `${t("styleDefault")} (${defaultStyle.name})` : t("styleDefault"),
+                        // Aucun style choisi, ou un style supprimé depuis : c'est le style par défaut qui s'applique.
+                        checked: page.style_id !== "none" && !styles.some((s) => s.id === page.style_id),
+                        onClick: () => saveMeta({ style_id: null }),
+                      },
+                      {
+                        icon: <Paintbrush size={16} />,
+                        label: t("styleNone"),
+                        checked: page.style_id === "none",
+                        onClick: () => saveMeta({ style_id: "none" }),
+                      },
+                      ...styles.map((s) => ({
+                        icon: <Paintbrush size={16} />,
+                        label: s.name,
+                        checked: page.style_id === s.id,
+                        onClick: () => saveMeta({ style_id: s.id }),
+                      })),
+                      "separator" as const,
+                      {
+                        icon: <Paintbrush size={16} />,
+                        label: t("manageStyles"),
+                        onClick: () => useStore.setState({ stylesOpen: textStyle?.id ?? true }),
+                      },
+                    ],
                   },
                   ...(isDatabase
                     ? []
                     : [
                         {
-                          icon: <ImagePlus size={16} />,
-                          label: t("addCaptions"),
-                          onClick: () => void addCaptions(),
-                        },
-                        "separator" as const,
-                        { note: t("pageLayout") },
-                        {
-                          icon: <FileText size={16} />,
-                          label: t("newFreePage"),
-                          checked: !sheet,
-                          onClick: () => saveMeta({ layout: null }),
-                        },
-                        {
-                          icon: <RectangleVertical size={16} />,
-                          label: t("sheetAllPortrait"),
-                          checked: sheet === "a4",
-                          onClick: () => saveMeta({ layout: "a4" }),
-                        },
-                        {
-                          icon: <RectangleHorizontal size={16} />,
-                          label: t("sheetAllLandscape"),
-                          checked: sheet === "a4-landscape",
-                          onClick: () => saveMeta({ layout: "a4-landscape" }),
-                        },
-                        ...(sheet
-                          ? [
-                              {
-                                icon: <RotateCw size={16} />,
-                                label: t("sheetRotateCurrent"),
-                                onClick: () => window.dispatchEvent(new Event(ROTATE_SHEET_EVENT)),
-                              },
-                              {
-                                icon: <Rows2 size={16} />,
-                                label: t("sheetOneColumn"),
-                                checked: columns === 1,
-                                onClick: () => {
-                                  storeColumns(1);
-                                  setColumns(1);
-                                },
-                              },
-                              {
-                                icon: <Columns2 size={16} />,
-                                label: t("sheetTwoColumns"),
-                                checked: columns === 2,
-                                onClick: () => {
-                                  storeColumns(2);
-                                  setColumns(2);
-                                },
-                              },
-                              "separator" as const,
-                              {
-                                icon: <Heading size={16} />,
-                                label: t("sheetShowTitle"),
-                                checked: sheetSettings.showTitle,
-                                onClick: () => ydoc && writeSheetSettings(ydoc, { showTitle: !sheetSettings.showTitle }),
-                              },
-                              {
-                                icon: <BookOpen size={16} />,
-                                label: t("sheetCover"),
-                                checked: sheetSettings.cover,
-                                onClick: () => ydoc && writeSheetSettings(ydoc, { cover: !sheetSettings.cover }),
-                              },
-                              {
-                                icon: <Hash size={16} />,
-                                label: `${t("sheetFirstNumber")} : ${sheetSettings.firstNumber}`,
-                                onClick: () =>
-                                  setNumberPicker(
-                                    document.querySelector(`[aria-label="${t("more")}"]`)?.getBoundingClientRect() ??
-                                      new DOMRect(innerWidth - 240, 40, 0, 0),
-                                  ),
-                              },
-                              ...(sheetSettings.margins
-                                ? [
-                                    {
-                                      icon: <RotateCcw size={16} />,
-                                      label: t("sheetMarginsReset"),
-                                      onClick: () => ydoc && writeSheetSettings(ydoc, { margins: null }),
+                          icon:
+                            sheet === "a4-landscape" ? (
+                              <RectangleHorizontal size={16} />
+                            ) : sheet ? (
+                              <RectangleVertical size={16} />
+                            ) : (
+                              <FileText size={16} />
+                            ),
+                          label: t("pageLayout"),
+                          value: t(
+                            sheet === "a4-landscape" ? "sheetLandscape" : sheet ? "sheetPortrait" : "newFreePage",
+                          ),
+                          items: [
+                            {
+                              icon: <FileText size={16} />,
+                              label: t("newFreePage"),
+                              checked: !sheet,
+                              onClick: () => saveMeta({ layout: null }),
+                            },
+                            {
+                              icon: <RectangleVertical size={16} />,
+                              label: t("sheetAllPortrait"),
+                              checked: sheet === "a4",
+                              onClick: () => saveMeta({ layout: "a4" }),
+                            },
+                            {
+                              icon: <RectangleHorizontal size={16} />,
+                              label: t("sheetAllLandscape"),
+                              checked: sheet === "a4-landscape",
+                              onClick: () => saveMeta({ layout: "a4-landscape" }),
+                            },
+                            ...(sheet
+                              ? [
+                                  {
+                                    icon: <RotateCw size={16} />,
+                                    label: t("sheetRotateCurrent"),
+                                    onClick: () => window.dispatchEvent(new Event(ROTATE_SHEET_EVENT)),
+                                  },
+                                  {
+                                    icon: <Rows2 size={16} />,
+                                    label: t("sheetOneColumn"),
+                                    checked: columns === 1,
+                                    onClick: () => {
+                                      storeColumns(1);
+                                      setColumns(1);
                                     },
-                                  ]
-                                : []),
-                            ]
-                          : []),
+                                  },
+                                  {
+                                    icon: <Columns2 size={16} />,
+                                    label: t("sheetTwoColumns"),
+                                    checked: columns === 2,
+                                    onClick: () => {
+                                      storeColumns(2);
+                                      setColumns(2);
+                                    },
+                                  },
+                                  "separator" as const,
+                                  {
+                                    icon: <Heading size={16} />,
+                                    label: t("sheetShowTitle"),
+                                    checked: sheetSettings.showTitle,
+                                    onClick: () =>
+                                      ydoc && writeSheetSettings(ydoc, { showTitle: !sheetSettings.showTitle }),
+                                  },
+                                  {
+                                    icon: <BookOpen size={16} />,
+                                    label: t("sheetCover"),
+                                    checked: sheetSettings.cover,
+                                    onClick: () => ydoc && writeSheetSettings(ydoc, { cover: !sheetSettings.cover }),
+                                  },
+                                  {
+                                    icon: <Hash size={16} />,
+                                    label: `${t("sheetFirstNumber")} : ${sheetSettings.firstNumber}`,
+                                    onClick: () =>
+                                      setNumberPicker(
+                                        document
+                                          .querySelector(`[aria-label="${t("more")}"]`)
+                                          ?.getBoundingClientRect() ?? new DOMRect(innerWidth - 240, 40, 0, 0),
+                                      ),
+                                  },
+                                  ...(sheetSettings.margins
+                                    ? [
+                                        {
+                                          icon: <RotateCcw size={16} />,
+                                          label: t("sheetMarginsReset"),
+                                          onClick: () => ydoc && writeSheetSettings(ydoc, { margins: null }),
+                                        },
+                                      ]
+                                    : []),
+                                ]
+                              : []),
+                          ],
+                        },
                       ]),
+                  {
+                    icon: <Download size={16} />,
+                    label: t("exportMenu"),
+                    items: [
+                      { icon: <Download size={16} />, label: t("exportMd"), onClick: exportMarkdown },
+                      ...(isDatabase
+                        ? []
+                        : [
+                            { icon: <CodeXml size={16} />, label: t("exportHtml"), onClick: exportHtml },
+                            { icon: <Printer size={16} />, label: t("print"), onClick: () => setPrintOpen(true) },
+                          ]),
+                    ],
+                  },
                   "separator" as const,
+                  ...(isDatabase
+                    ? []
+                    : [{ icon: <ImagePlus size={16} />, label: t("addCaptions"), onClick: () => void addCaptions() }]),
                   {
                     icon: <ALargeSmall size={16} />,
                     label: t("smallText"),
@@ -769,17 +809,9 @@ export function PageView({ id }: { id: string }) {
                     label: t("moveTo"),
                     onClick: () => useStore.setState({ moveIds: [id] }),
                   },
-                  {
-                    icon: <Download size={16} />,
-                    label: t("exportMd"),
-                    onClick: exportMarkdown,
-                  },
                   ...(isDatabase
                     ? []
                     : [
-                        { icon: <CodeXml size={16} />, label: t("exportHtml"), onClick: exportHtml },
-                        { icon: <Printer size={16} />, label: t("print"), onClick: () => setPrintOpen(true) },
-                        "separator" as const,
                         { icon: <History size={16} />, label: t("history"), onClick: () => setHistoryOpen(true) },
                         {
                           icon: <BookmarkPlus size={16} />,
@@ -795,7 +827,9 @@ export function PageView({ id }: { id: string }) {
                     onClick: () => moveToTrash(page),
                   },
                   "separator",
-                  { note: `${words} ${t("words")}` },
+                  {
+                    note: `${stats.words.toLocaleString(lang)} ${t("words")} · ${stats.chars.toLocaleString(lang)} ${t("characters")}`,
+                  },
                 ]}
               />
             </span>

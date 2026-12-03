@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWords, extract } from "../data/extract";
+import { countText, countWords, extract } from "../data/extract";
 import { refDetails, shortAuthors, citeLabel } from "../data/refs";
 import { hitsPath, pathPoints, simplify, toPath } from "./geometry";
 import { fitSize, needsShrink } from "./image";
@@ -170,6 +170,11 @@ describe("texte indexé et nombre de mots", () => {
 
   it("n'inclut pas le LaTeX dans le nombre de mots", () => {
     expect(countWords(blocks)).toBe(2 + 3);
+    expect(countText(blocks).words).toBe(2 + 3);
+    expect(countText([{ id: "x", type: "paragraph", content: [{ type: "text", text: "Été  ok" }] }] as never)).toEqual({
+      words: 2,
+      chars: 6,
+    });
   });
 
   it("indexe le LaTeX, la légende et le nom des images pour la recherche", () => {
