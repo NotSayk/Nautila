@@ -849,8 +849,9 @@ body.resizing-sidebar {
   padding-left: 1.5em;
   text-indent: -1.5em;
 }
+/* Compteurs de l'éditeur ; repris par les styles numérotés (voir styleCss), un seul counter-reset s'appliquant. */
 .bn-editor {
-  counter-reset: equation;
+  counter-reset: equation nt-fn;
 }
 .math-block {
   position: relative;
@@ -912,6 +913,28 @@ body.resizing-sidebar {
   max-height: calc(var(--sheet-content-h) - 5em);
   object-fit: contain;
 }
+/* Notes de bas de page des feuilles (mesurées puis affichées avec ce même style). */
+.sheet-note {
+  font-size: calc(var(--sheet-note-font, 9pt));
+  line-height: 1.35;
+  padding-bottom: 2px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.sheet-note-rule {
+  position: relative;
+}
+.sheet-note-rule::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 33%;
+  border-top: 1px solid var(--color-faint);
+}
+.sheet-spacer {
+  user-select: none;
+}
 /* Zone « cliquer pour écrire à la fin » : remplacée par un clic sur la feuille. */
 .sheet-flow .editor-tail {
   display: none;
@@ -949,4 +972,80 @@ body.resizing-sidebar {
 .bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="table"]),
 .bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="divider"]) {
   clear: both;
+}
+
+/* --- Saut de page, saut de section, notes de bas de page (voir src/editor/pageFlow.tsx) --- */
+.bn-block-content[data-content-type="pageBreak"] > div {
+  border-top: 1px dashed var(--color-faint);
+  margin-block: 12px;
+  position: relative;
+}
+.bn-block-content[data-content-type="pageBreak"] > div::after {
+  content: var(--page-break-label, "");
+  position: absolute;
+  top: -0.7em;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  background: var(--color-bg);
+  color: var(--color-faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.section-break {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin-block: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--color-faint);
+  color: var(--color-faint);
+  font-size: 12px;
+}
+.section-break select {
+  height: 24px;
+  border-radius: 4px;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--color-muted);
+}
+.section-break select:hover {
+  background: var(--color-hover);
+}
+.footnote-ref {
+  position: relative;
+  counter-increment: nt-fn;
+}
+.footnote-number {
+  vertical-align: super;
+  font-size: 0.72em;
+  line-height: 0;
+  padding: 0 1px;
+  color: var(--color-accent-text, #2383e2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.footnote-number::after {
+  content: counter(nt-fn);
+}
+.footnote-source {
+  position: absolute;
+  z-index: 20;
+  top: 1.6em;
+  left: -8px;
+  width: 280px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--color-line);
+  background: var(--color-bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+/* Dans les feuilles, le saut de page et le saut de section ne prennent pas de place : ce sont des coupures. */
+.sheet-flow .bn-block-content[data-content-type="pageBreak"] > div,
+.sheet-flow .section-break {
+  margin-block: 0;
 }

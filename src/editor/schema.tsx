@@ -22,6 +22,7 @@ import { EmojiPicker } from "../views/EmojiPicker";
 import { DatabaseView } from "../views/database/DatabaseView";
 import { Bibliography, Cite, SyncedBlock } from "./extras";
 import { AudioNote, PdfBlock, Sketch } from "./media";
+import { Footnote, PageBreak, SectionBreak } from "./pageFlow";
 
 function renderLatex(latex: string, displayMode: boolean) {
   return katex.renderToString(latex, { displayMode, throwOnError: false });
@@ -343,8 +344,16 @@ export const schema = withMultiColumn(
       databaseEmbed: DatabaseEmbed(),
       bibliography: Bibliography(),
       syncedBlock: SyncedBlock(),
+      pageBreak: PageBreak(),
+      sectionBreak: SectionBreak(),
     },
-    inlineContentSpecs: { ...defaultInlineContentSpecs, math: InlineMath, pageLink: PageLink, cite: Cite },
+    inlineContentSpecs: {
+      ...defaultInlineContentSpecs,
+      math: InlineMath,
+      pageLink: PageLink,
+      cite: Cite,
+      footnote: Footnote,
+    },
   }),
 );
 

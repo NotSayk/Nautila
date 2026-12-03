@@ -237,7 +237,7 @@ const BAND_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helveti
  * Les six zones de marge sont toujours définies, vides au besoin : Chrome et Edge n'impriment alors
  * pas leur propre en-tête (date, adresse du document), qui n'a pas de sens pour une note.
  */
-export function printCss(s: PrintSettings, ctx: BandContext): string {
+export function printCss(s: PrintSettings, ctx: BandContext, firstNumber = 1): string {
   const m = s.margins;
   const boxes = BOXES.map(([band, side, box]) => {
     const content = bandContent(s[band][side], ctx);
@@ -249,8 +249,14 @@ export function printCss(s: PrintSettings, ctx: BandContext): string {
   const rules = [
     `@page { size: ${s.format} ${s.orientation}; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;\n${boxes.join("\n")}\n}`,
   ];
+  // Sections d'une feuille A4 (page paysage au milieu d'un document en portrait, ou l'inverse) :
+  // après la règle générale, sinon Chrome garde la taille de celle-ci.
+  rules.push("@page nt-land { size: A4 landscape; }", "@page nt-port { size: A4 portrait; }");
   if (!s.bandsOnFirstPage)
     rules.push(`@page :first { ${BOXES.map(([, , box]) => `@${box} { content: ""; }`).join(" ")} }`);
+  // Premier numéro de page choisi (page de garde numérotée 0, chapitre qui commence plus loin…).
+  if (firstNumber !== 1 && Number.isInteger(firstNumber) && firstNumber >= 0)
+    rules.push(`@page :first { counter-increment: page ${firstNumber}; }`);
   const print: string[] = [];
   if (s.fontSize) print.push(`html body .page, html body .page.small { font-size: ${s.fontSize}pt; }`);
   if (!s.showTitle) print.push(".page h1.title { display: none; }");

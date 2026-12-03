@@ -26,6 +26,22 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Deux sortes de pages (bouton « + ») : la page libre, et la feuille A4 (portrait ou paysage) affichée
   page par page comme à l'impression, avec marges, en-tête, pied de page et numéros de page ; feuilles
   les unes sous les autres ou deux côte à côte. Le PDF porte le titre de la page comme nom de fichier.
+- Feuilles A4 :
+  - saut de page avec Ctrl+Entrée ou `/saut de page` ; un titre n'est jamais laissé seul en bas d'une
+    feuille, et « nouvelle page avant chaque Titre 1 » est respecté à l'écran comme dans le PDF ;
+  - un long paragraphe, un bloc de code ou un tableau est coupé entre deux feuilles (deux lignes au
+    moins de chaque côté) ;
+  - sections : une page paysage au milieu d'un document en portrait (ou l'inverse), texte en deux
+    colonnes sur la même feuille (`/section`) ;
+  - notes de bas de page (`/note`), affichées en bas de leur feuille, en fin de document dans le PDF ;
+  - barre d'outils : « Page 3 / 7 », Pg préc. / Pg suiv. pour changer de feuille, Ctrl+G pour aller à une
+    page, zoom (Ctrl +, Ctrl −, ajusté à la largeur, page entière), règles pour tirer les marges ;
+  - actions sur une feuille : insérer une feuille vierge, dupliquer, sélectionner le contenu, supprimer
+    (Ctrl+Z ou « Annuler » pour revenir) ; panneau des miniatures pour réordonner les feuilles en les
+    glissant ;
+  - réglages propres à la page (menu « … ») : titre et icône sur la première feuille (masqués par
+    défaut, ils restent au-dessus des feuilles), page de garde sans en-tête ni pied, premier numéro de
+    page, marges tirées avec les règles.
 - Styles de texte enregistrés : couleur, police (dont Helvetica Neue et Verdana), taille, gras, italique,
   souligné, majuscules et fond pour le titre, les titres 1 à 3, les paragraphes, les citations et le
   sommaire ; titres numérotés (1., I., A., a., i., à la suite ou imbriqués : I.1.), fond de page (ligné,

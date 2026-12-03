@@ -121,6 +121,8 @@ type Ctx = {
   syncing: Set<string>;
   headings: Heading[];
   cited: Reference[];
+  /** Notes de bas de page rencontrées, dans l'ordre (rendues en fin de document). */
+  notes: string[];
 };
 
 // ---------- Contenu en ligne ----------
@@ -175,6 +177,11 @@ function inline(content: unknown, ctx: Ctx): string {
           return page
             ? `<span class="page-ref">${page.icon ? `${escapeHtml(page.icon)} ` : ""}${escapeHtml(page.title)}</span>`
             : `<span class="page-ref missing">${escapeHtml(ctx.t("exportMissingPage"))}</span>`;
+        }
+        case "footnote": {
+          ctx.notes.push(String(node.props?.text ?? ""));
+          const n = ctx.notes.length;
+          return `<sup class="fn-ref"><a href="#fn-${n}" id="fnref-${n}">${n}</a></sup>`;
         }
         case "cite": {
           const key = String(node.props?.key ?? "");
@@ -617,6 +624,9 @@ function renderBlock(b: ExportBlock, ctx: Ctx): string {
       return "<hr>";
     case "pageBreak":
       return `<div class="page-break"></div>`;
+    case "sectionBreak":
+      // (les sections sont découpées au premier niveau, voir renderBlocksHtml)
+      return "";
     case "columnList": {
       const cols = (b.children ?? [])
         .map((col) => {
@@ -707,8 +717,38 @@ export function renderBlocksHtml(blocks: ExportBlock[], sources: ExportSources, 
     syncing: new Set(),
     headings: collectHeadings(blocks, sources),
     cited: citedRefs(blocks, sources),
+    notes: [],
   };
-  return renderBlocks(blocks, ctx);
+  // Sections : page paysage (ou portrait) au milieu du document, texte en deux colonnes.
+  let out = "";
+  let group: ExportBlock[] = [];
+  let section: { orientation: string; columns: number } | null = null;
+  const flush = (last = false) => {
+    let html = renderBlocks(group, ctx);
+    // Notes à la fin, dans la dernière section (sinon un changement de page nommée les isolerait).
+    if (last && ctx.notes.length)
+      html += `<section class="footnotes"><p class="footnotes-title">${escapeHtml(t("footnotesTitle"))}</p><ol>${ctx.notes
+        .map((n, i) => `<li id="fn-${i + 1}">${escapeHtml(n)} <a href="#fnref-${i + 1}" aria-label="↩">↩</a></li>`)
+        .join("")}</ol></section>`;
+    const classes = section
+      ? [
+          section.orientation === "landscape" && "nt-land",
+          section.orientation === "portrait" && "nt-port",
+          section.columns === 2 && "nt-cols",
+        ].filter(Boolean)
+      : [];
+    out += classes.length ? `<section class="nt-section ${classes.join(" ")}">${html}</section>` : html;
+    group = [];
+  };
+  for (const b of blocks) {
+    if (b.type === "sectionBreak") {
+      flush();
+      const props = (b.props ?? {}) as { orientation?: unknown; columns?: unknown };
+      section = { orientation: String(props.orientation ?? ""), columns: Number(props.columns) === 2 ? 2 : 1 };
+    } else group.push(b);
+  }
+  flush(true);
+  return out;
 }
 
 const FONTS: Record<PageFont, string> = {
@@ -883,6 +923,14 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .tag-red { background: #ffe2dd; color: #5d1715; }
 .print-only { display: none; }
 .page-break { height: 0; }
+.nt-cols { column-count: 2; column-gap: 8mm; }
+.nt-cols > * { break-inside: avoid-column; }
+.fn-ref { font-size: 0.72em; line-height: 0; vertical-align: super; }
+.fn-ref a { color: inherit; text-decoration: none; font-weight: 600; }
+.footnotes { margin-top: 2em; padding-top: 0.6em; border-top: 1px solid #e3e2df; font-size: 0.85em; }
+.footnotes-title { margin: 0 0 0.3em; font-weight: 600; }
+.footnotes ol { margin: 0; padding-left: 1.6em; }
+.footnotes a { color: #9b9a97; text-decoration: none; }
 @media (max-width: 600px) {
   .page { padding: 32px 16px 64px; }
   .columns { flex-direction: column; gap: 0; }
@@ -907,5 +955,7 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
   .media audio, .media video { display: none; }
   .print-only { display: block; }
   .page-break { break-after: page; page-break-after: always; }
+  .nt-land { page: nt-land; }
+  .nt-port { page: nt-port; }
 }
 `;

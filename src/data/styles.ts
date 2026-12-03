@@ -198,7 +198,7 @@ export const EDITOR_SELECTORS: StyleTargets = {
   },
   root: [".bn-editor"],
   // Feuilles A4 : le fond va sur chaque feuille, pas sur la zone qui les entoure.
-  paper: [":not(.sheet-mode)", ".sheet"],
+  paper: [":not(.sheet-mode)", ".sheet", ".sheet-mask"],
   paperClear: [".bn-container", ".bn-editor"],
   tocEntries: [".bn-editor .toc button"],
   headings: {
@@ -333,7 +333,8 @@ export function styleCss(
 
   // Compteurs des titres et des figures : remis à zéro au début du texte.
   const numbering = clean.numbering;
-  if (numbering || clean.figures) rule(targets.root, ["counter-reset: nt-h1 nt-h2 nt-h3 nt-fig"]);
+  // Les compteurs de l'éditeur (équations, notes) sont repris : un seul counter-reset s'applique.
+  if (numbering || clean.figures) rule(targets.root, ["counter-reset: nt-h1 nt-h2 nt-h3 nt-fig equation nt-fn"]);
   if (numbering)
     for (const n of [1, 2, 3] as const) {
       const below = [2, 3].filter((m) => m > n).map((m) => `nt-h${m} 0`);

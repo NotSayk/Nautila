@@ -59,7 +59,7 @@ describe("styleCss", () => {
 
   it("numérote les titres avec des compteurs, imbriqués si demandé", () => {
     const css = styleCss({ numbering: { h1: "upper-roman", h2: "decimal", nested: true } }, ".scope");
-    expect(css).toContain(".scope .bn-editor { counter-reset: nt-h1 nt-h2 nt-h3 nt-fig; }");
+    expect(css).toContain(".scope .bn-editor { counter-reset: nt-h1 nt-h2 nt-h3 nt-fig equation nt-fn; }");
     expect(css).toContain("counter-increment: nt-h1; counter-set: nt-h2 0 nt-h3 0");
     expect(css).toContain('content: counter(nt-h1, upper-roman) ". "');
     expect(css).toContain('content: counter(nt-h1, upper-roman) "." counter(nt-h2, decimal) ". "');

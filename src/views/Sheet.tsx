@@ -1,7 +1,45 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  FilePlus2,
+  GalleryVertical,
+  Maximize,
+  MoveHorizontal,
+  MoreHorizontal,
+  Ruler,
+  TextSelect,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import type { PageLayout } from "../data/pages";
 import { bandPreview, PAPER_FORMATS, type Band, type BandContext, type Margins } from "../export/printSettings";
-import { MM, movesCss, paginate, sheetOrigin, stageSize, type FlowBlock, type SheetGeometry } from "./sheetLayout";
+import { blockSpacers, naturalOffset, type TextSpacer } from "../editor/pageFlow";
+import type { NautilaEditor } from "../editor/schema";
+import { useT } from "../i18n";
+import { IconButton, Menu } from "./common";
+import { confirmDialog, notify } from "./dialogs";
+import { deleteSheet, duplicateSheet, focusSheet, insertBlankSheet, moveSheet, selectSheet } from "./sheetActions";
+import {
+  arrange,
+  blockCss,
+  columnWidth,
+  COLUMN_GAP,
+  contentHeight,
+  contentWidth,
+  FOOTNOTE_SEPARATOR,
+  MM,
+  paginate,
+  safeId,
+  SHEET_GAP,
+  type BlockStyle,
+  type FlowBlock,
+  type FlowFootnote,
+  type PageSpec,
+  type Pagination,
+} from "./sheetLayout";
 
 /** Taille d'une feuille A4 en pixels, selon l'orientation. */
 export function sheetSize(layout: PageLayout) {
@@ -17,28 +55,132 @@ function offsetWithin(el: HTMLElement, ancestor: HTMLElement): number {
   return top;
 }
 
-/** Préférence d'affichage, propre à l'appareil : feuilles les unes sous les autres ou côte à côte. */
-const COLUMNS_KEY = "nautila.sheetColumns";
-export function storedColumns(): 1 | 2 {
+/** Préférences d'affichage, propres à l'appareil. */
+function stored<T>(key: string, read: (v: string | null) => T): T {
   try {
-    return localStorage.getItem(COLUMNS_KEY) === "2" ? 2 : 1;
+    return read(localStorage.getItem(key));
   } catch {
-    return 1;
+    return read(null);
   }
 }
-export function storeColumns(columns: 1 | 2) {
+function store(key: string, value: string) {
   try {
-    localStorage.setItem(COLUMNS_KEY, String(columns));
+    localStorage.setItem(key, value);
   } catch {
     /* préférence non mémorisée */
   }
 }
+const COLUMNS_KEY = "nautila.sheetColumns";
+export const storedColumns = (): 1 | 2 => stored(COLUMNS_KEY, (v) => (v === "2" ? 2 : 1));
+export const storeColumns = (columns: 1 | 2) => store(COLUMNS_KEY, String(columns));
+
+/** Zoom : ajusté à la largeur, page entière, ou pourcentage. */
+export type Zoom = "width" | "page" | number;
+const ZOOM_KEY = "nautila.sheetZoom";
+const ZOOM_STEPS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+const readZoom = (v: string | null): Zoom => (v === "page" ? "page" : v && Number(v) >= 10 ? Number(v) : "width");
+const RULERS_KEY = "nautila.sheetRulers";
+const THUMBS_KEY = "nautila.sheetThumbs";
+
+/** Blocs que l'on peut couper entre deux lignes. */
+const SPLITTABLE = new Set([
+  "paragraph",
+  "bulletListItem",
+  "numberedListItem",
+  "checkListItem",
+  "toggleListItem",
+  "quote",
+  "codeBlock",
+]);
+
+type Line = { top: number; at: { node: Text; offset: number } };
+
+/** Premier caractère d'un nœud de texte qui commence à la hauteur `top` ou plus bas (recherche dichotomique). */
+function firstCharAtOrBelow(node: Text, top: number, range: Range) {
+  let lo = 0;
+  let hi = node.length - 1;
+  let found = node.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    range.setStart(node, mid);
+    range.setEnd(node, mid + 1);
+    const r = range.getClientRects()[0] ?? range.getBoundingClientRect();
+    if (r.top >= top - 1) {
+      found = mid;
+      hi = mid - 1;
+    } else lo = mid + 1;
+  }
+  return found;
+}
+
+/** Débuts de ligne d'un bloc (positions naturelles), avec le premier caractère de chaque ligne. */
+function measureLines(outer: HTMLElement, scale: number, spacers: { top: number; height: number }[]): Line[] {
+  const base = outer.getBoundingClientRect();
+  const found: Line[] = [];
+  const walker = document.createTreeWalker(outer, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) =>
+      n.parentElement?.closest("[contenteditable=false], .sheet-spacer, textarea")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  const range = document.createRange();
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (!node.textContent?.trim()) continue;
+    range.selectNodeContents(node);
+    const lh = parseFloat(getComputedStyle(node.parentElement!).lineHeight);
+    const rects = [...range.getClientRects()].filter((r) => r.width >= 0.5);
+    rects.forEach((r, i) => {
+      const glyphTop = (r.top - base.top) / scale;
+      const glyphH = r.height / scale;
+      const lineTop = glyphTop - (Number.isFinite(lh) && lh > glyphH ? (lh - glyphH) / 2 : 0);
+      const natural = naturalOffset(lineTop + 0.5, spacers) - 0.5;
+      if (found.some((l) => Math.abs(l.top - natural) < 3)) return;
+      const offset = i === 0 ? 0 : firstCharAtOrBelow(node, r.top, range);
+      if (offset >= node.length) return;
+      found.push({ top: natural, at: { node, offset } });
+    });
+  }
+  return found.sort((a, b) => a.top - b.top);
+}
+
+type Measured = {
+  blocks: FlowBlock[];
+  specs: PageSpec[];
+  lines: Map<string, Line[]>;
+  rows: Map<string, number[]>;
+  notes: Map<string, { number: number; text: string }>;
+  /** Mesure différée des lignes d'un bloc. */
+  lazy: Map<string, () => void>;
+};
+
+/** Résultat de la mise en page, pour l'affichage. */
+type Layout = {
+  pagination: Pagination;
+  specs: PageSpec[];
+  css: string;
+  /** Blocs de premier niveau qui commencent sur chaque feuille. */
+  sheets: string[][];
+  notes: Map<string, { number: number; text: string }>;
+};
+
+const EMPTY: Layout = {
+  pagination: {
+    pages: [{ spec: 0, footnotes: [], footnoteHeight: 0, blocks: [], continued: false }],
+    placements: [],
+    spacers: [],
+    wanted: [],
+  },
+  specs: [],
+  css: "",
+  sheets: [[]],
+  notes: new Map(),
+};
 
 /**
- * Page affichée en feuilles A4 : le titre et l'éditeur forment un seul flux, posé dans la zone de
- * texte de la première feuille ; chaque bloc qui ne tient plus est déplacé sur la feuille suivante.
- * Les marges, l'en-tête et le pied de page (numéros de page compris) sont ceux de l'impression,
- * pour que l'écran ressemble au PDF.
+ * Page affichée en feuilles A4 : le titre (s'il est affiché) et l'éditeur forment un seul flux ; chaque
+ * bloc est déplacé vers la feuille et la colonne où il tombe, un long paragraphe est coupé entre deux
+ * lignes. Les marges, l'en-tête, le pied de page et les notes sont ceux de l'impression, pour que
+ * l'écran ressemble au PDF.
  */
 export function SheetStage({
   layout,
@@ -46,9 +188,15 @@ export function SheetStage({
   margins,
   bands,
   bandsOnFirstPage,
+  firstNumber = 1,
+  breakBeforeH1 = false,
   ctx,
   fontSize,
+  getEditor,
+  setSpacers,
+  onMarginsChange,
   onBackgroundClick,
+  above,
   overlay,
   children,
 }: {
@@ -58,62 +206,259 @@ export function SheetStage({
   margins: Margins;
   bands: { header: Band; footer: Band };
   bandsOnFirstPage: boolean;
+  firstNumber?: number;
+  breakBeforeH1?: boolean;
   ctx: BandContext;
   /** Taille du texte en points (celle de l'impression). */
   fontSize: number;
+  getEditor: () => NautilaEditor | null;
+  setSpacers: (spacers: TextSpacer[]) => void;
+  /** Marges changées avec les règles (en millimètres). */
+  onMarginsChange?: (margins: Margins) => void;
   /** Clic sur une feuille en dehors du texte. */
   onBackgroundClick: () => void;
+  /** Contenu affiché au-dessus des feuilles (titre quand il n'est pas sur la feuille). */
+  above?: React.ReactNode;
   /** Calque posé sur toutes les feuilles (dessins), en pixels de la feuille. */
   overlay?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const t = useT();
   const scope = `sheet-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const [zoom, setZoomState] = useState<Zoom>(() => stored(ZOOM_KEY, readZoom));
+  const setZoom = (z: Zoom) => {
+    setZoomState(z);
+    store(ZOOM_KEY, String(z));
+  };
+  const [rulers, setRulers] = useState(() => stored(RULERS_KEY, (v) => v === "1"));
+  const [thumbs, setThumbs] = useState(() => stored(THUMBS_KEY, (v) => v === "1"));
+  /** Marges pendant qu'on les tire avec la règle. */
+  const [dragMargins, setDragMargins] = useState<Margins | null>(null);
+  const mm = dragMargins ?? margins;
+
   const size = sheetSize(layout);
-  const geometry: SheetGeometry = useMemo(
-    () => ({
-      ...size,
-      margins: {
-        top: margins.top * MM,
-        right: margins.right * MM,
-        bottom: margins.bottom * MM,
-        left: margins.left * MM,
-      },
-      columns,
-    }),
-    [size.width, size.height, margins.top, margins.right, margins.bottom, margins.left, columns],
+  const marginsPx = useMemo(
+    () => ({ top: mm.top * MM, right: mm.right * MM, bottom: mm.bottom * MM, left: mm.left * MM }),
+    [mm.top, mm.right, mm.bottom, mm.left],
+  );
+  const base: PageSpec = useMemo(
+    () => ({ width: size.width, height: size.height, margins: marginsPx, columns: 1 }),
+    [size.width, size.height, marginsPx],
   );
   const flow = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
-  /** Largeur disponible : les feuilles sont réduites pour y tenir (deux A4 côte à côte, téléphone). */
-  const [available, setAvailable] = useState(0);
+  const noteProbe = useRef<HTMLDivElement>(null);
+  const sheetEls = useRef<(HTMLDivElement | null)[]>([]);
+  const [available, setAvailable] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const el = view.current;
     if (!el) return;
     const measure = () => {
       const style = getComputedStyle(el);
-      setAvailable(el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+      setAvailable({
+        width: el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        height: window.innerHeight - 44 - 40 - 32,
+      });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const [state, setState] = useState<{ pages: number; css: string }>({ pages: 1, css: "" });
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [thumbs]);
+  const [state, setState] = useState<Layout>(EMPTY);
+  const scaleRef = useRef(1);
 
+  // Mesure du flux, pagination, puis styles et espaces de coupure.
   useLayoutEffect(() => {
     const el = flow.current;
     if (!el) return;
     let frame = 0;
+    const specFor = (orientation: string, cols: number): PageSpec => {
+      const landscape = orientation ? orientation === "landscape" : layout === "a4-landscape";
+      const [w, h] = PAPER_FORMATS.A4;
+      return {
+        width: (landscape ? h : w) * MM,
+        height: (landscape ? w : h) * MM,
+        margins: marginsPx,
+        columns: cols === 2 ? 2 : 1,
+      };
+    };
+    const measure = (): Measured => {
+      const scale = scaleRef.current;
+      const blocks: FlowBlock[] = [];
+      const specs: PageSpec[] = [base];
+      const lines = new Map<string, Line[]>();
+      const rows = new Map<string, number[]>();
+      const notes = new Map<string, { number: number; text: string }>();
+      const lazy = new Map<string, () => void>();
+      const noteTexts: { key: string; text: string; section: number }[] = [];
+      let spacerSum = 0;
+      let section = 0;
+      // Titre de la page en haut du flux : il reste en haut de la première feuille.
+      const head = el.querySelector<HTMLElement>(":scope > .sheet-head");
+      if (head && head.offsetHeight) blocks.push({ id: "__head", top: 0, height: head.offsetHeight, section: 0 });
+      let noteNumber = 0;
+      const pendingNotes: { block: FlowBlock; key: string; offset: number }[] = [];
+      for (const outer of el.querySelectorAll<HTMLElement>(".bn-editor > .bn-block-group > .bn-block-outer")) {
+        const id = outer.dataset.id;
+        if (!id) continue;
+        const content = outer.querySelector<HTMLElement>(
+          ":scope > .bn-block > .bn-block-content, :scope > .bn-block > .react-renderer > .bn-block-content",
+        );
+        const type = content?.dataset.contentType ?? "";
+        const own = outer.querySelector(".sheet-spacer") ? blockSpacers(outer, scale) : [];
+        const ownTotal = own.reduce((s, x) => s + x.height, 0);
+        const actualTop = offsetWithin(outer, el);
+        const block: FlowBlock = {
+          id,
+          top: actualTop - spacerSum,
+          height: Math.max(0, outer.offsetHeight - ownTotal),
+          section,
+        };
+        spacerSum += ownTotal;
+        if (type === "pageBreak") block.kind = "pageBreak";
+        else if (type === "sectionBreak") {
+          block.kind = "sectionBreak";
+          const s = outer.querySelector<HTMLElement>(".section-break");
+          specs.push(specFor(s?.dataset.sectionOrientation ?? "", Number(s?.dataset.sectionColumns) || 1));
+          section = specs.length - 1;
+        } else if (type === "heading") {
+          block.keepWithNext = true;
+          if (breakBeforeH1 && content?.dataset.level === "1") block.breakBefore = true;
+        }
+        // Lignes (ou rangées) mesurées seulement si le bloc tombe en bas d'une feuille (voir run).
+        const splitHere = columns === 1 && !block.kind;
+        if (splitHere && SPLITTABLE.has(type))
+          lazy.set(id, () => {
+            const found = measureLines(outer, scale, own);
+            if (found.length > 1) {
+              lines.set(id, found);
+              block.lines = found.slice(1).map((l) => l.top);
+            }
+          });
+        else if (splitHere && type === "table")
+          lazy.set(id, () => {
+            const tops = [...outer.querySelectorAll<HTMLElement>("tr")].map((tr) => offsetWithin(tr, el) - actualTop);
+            if (tops.length > 1) {
+              rows.set(id, tops);
+              block.lines = tops.slice(1);
+              block.splitByTransform = true;
+            }
+          });
+        // Bloc déjà coupé : mesuré tout de suite, sa coupure reste stable.
+        if (own.length) {
+          lazy.get(id)?.();
+          lazy.delete(id);
+        }
+        for (const ref of outer.querySelectorAll<HTMLElement>(".footnote-ref")) {
+          const key = `n${noteNumber++}`;
+          const text = ref.dataset.footnote ?? "";
+          notes.set(key, { number: noteNumber, text });
+          noteTexts.push({ key, text, section: block.section });
+          const offset = naturalOffset(
+            (ref.getBoundingClientRect().top - outer.getBoundingClientRect().top) / scale,
+            own,
+          );
+          pendingNotes.push({ block, key, offset });
+        }
+        blocks.push(block);
+      }
+      // Hauteur de chaque note, mesurée avec le style des notes à la largeur de sa colonne.
+      const probe = noteProbe.current;
+      if (probe && noteTexts.length) {
+        probe.replaceChildren();
+        const els = noteTexts.map((n) => {
+          const d = document.createElement("div");
+          d.className = "sheet-note";
+          d.style.width = `${columnWidth(specs[n.section] ?? base)}px`;
+          d.textContent = `${notes.get(n.key)!.number}. ${n.text}`;
+          probe.appendChild(d);
+          return d;
+        });
+        const heights = new Map(noteTexts.map((n, i) => [n.key, els[i].offsetHeight]));
+        for (const p of pendingNotes) {
+          const note: FlowFootnote = { key: p.key, offset: p.offset, height: heights.get(p.key) ?? 0 };
+          (p.block.footnotes ??= []).push(note);
+        }
+        probe.replaceChildren();
+      }
+      return { blocks, specs, lines, rows, notes, lazy };
+    };
+
     const run = () => {
       frame = 0;
-      const blocks: FlowBlock[] = [];
-      for (const node of el.querySelectorAll<HTMLElement>(".bn-editor > .bn-block-group > .bn-block-outer")) {
-        const id = node.dataset.id;
-        if (id) blocks.push({ id, top: offsetWithin(node, el), height: node.offsetHeight });
+      const m = measure();
+      let pagination = paginate(m.blocks, m.specs);
+      for (let pass = 0; pass < 8; pass++) {
+        const todo = pagination.wanted.filter((id) => m.lazy.has(id));
+        if (!todo.length) break;
+        for (const id of todo) {
+          m.lazy.get(id)!();
+          m.lazy.delete(id);
+        }
+        pagination = paginate(m.blocks, m.specs);
       }
-      const { pages, moves } = paginate(blocks, geometry);
-      const css = movesCss(`.${scope}`, moves);
-      setState((prev) => (prev.pages === pages && prev.css === css ? prev : { pages, css }));
+      if (import.meta.env.DEV) (window as unknown as { __sheet: unknown }).__sheet = { m, pagination };
+      const display = arrange(pagination.pages, m.specs, columns);
+      const origins = display.origins.map((o, k) => {
+        const spec = m.specs[pagination.pages[k].spec] ?? base;
+        return columns === 1 ? { x: o.x + (display.width - spec.width) / 2, y: o.y } : o;
+      });
+      const flowX = origins[0].x + base.margins.left;
+      const flowY = origins[0].y + base.margins.top;
+      const styles: BlockStyle[] = [];
+      for (const p of pagination.placements) {
+        if (p.id === "__head") continue;
+        const spec = m.specs[pagination.pages[p.page].spec] ?? base;
+        const cols = m.specs[p.section] ?? spec;
+        const x = origins[p.page].x + spec.margins.left + p.column * (columnWidth(cols) + COLUMN_GAP);
+        const y = origins[p.page].y + spec.margins.top + p.y;
+        const width = columnWidth(cols);
+        styles.push({
+          id: p.id,
+          dx: x - flowX,
+          dy: y - flowY - (p.top + p.spacerAbove),
+          width: Math.abs(width - contentWidth(base)) > 0.5 ? width : undefined,
+        });
+      }
+      let css = blockCss(`.${scope}`, styles);
+      // Tableaux coupés : les rangées suivantes descendent sur la feuille d'après.
+      const rowShift = new Map<string, { index: number; height: number }[]>();
+      const text: TextSpacer[] = [];
+      for (const s of pagination.spacers) {
+        if (s.transform) {
+          const tops = m.rows.get(s.id) ?? [];
+          const index = tops.findIndex((top) => Math.abs(top - s.offset) < 0.5);
+          if (index > 0) rowShift.set(s.id, [...(rowShift.get(s.id) ?? []), { index, height: s.height }]);
+        } else {
+          const block = m.blocks.find((b) => b.id === s.id);
+          const line = m.lines.get(s.id)?.find((l) => Math.abs(l.top - s.offset) < 0.5);
+          if (block && line) text.push({ id: s.id, offset: s.offset, at: line.at, height: s.height });
+        }
+      }
+      for (const [id, shifts] of rowShift) {
+        let total = 0;
+        for (const { index, height } of shifts) {
+          total += height;
+          css += `\n.${scope} .bn-block-outer[data-id="${safeId(id)}"] tr:nth-child(n+${index + 1}) { transform: translateY(${Math.round(total)}px); }`;
+        }
+      }
+      setSpacers(text);
+      const sheets: string[][] = pagination.pages.map(() => []);
+      for (const p of pagination.placements) if (p.id !== "__head") sheets[p.page].push(p.id);
+      setState((prev) =>
+        prev.css === css &&
+        JSON.stringify(prev.pagination.pages) === JSON.stringify(pagination.pages) &&
+        JSON.stringify([...prev.notes]) === JSON.stringify([...m.notes]) &&
+        prev.specs.length === m.specs.length &&
+        prev.specs.every((s, i) => s.width === m.specs[i].width && s.columns === m.specs[i].columns && s.margins === m.specs[i].margins)
+          ? prev
+          : { pagination, specs: m.specs, css, sheets, notes: m.notes },
+      );
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(run);
@@ -122,88 +467,633 @@ export function SheetStage({
     const resize = new ResizeObserver(schedule);
     resize.observe(el);
     const mutations = new MutationObserver(schedule);
-    mutations.observe(el, { childList: true, subtree: true, characterData: true });
+    mutations.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-footnote", "data-section-orientation", "data-section-columns", "data-level"] });
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
       mutations.disconnect();
     };
-  }, [geometry, scope]);
+  }, [base, marginsPx, columns, layout, breakBeforeH1, scope, setSpacers]);
 
-  const stage = stageSize(state.pages, geometry);
-  const scale = available > 0 ? Math.min(1, available / stage.width) : 1;
-  const m = geometry.margins;
-  const band = (b: Band, page: number) =>
+  // Affichage des feuilles.
+  const { pagination } = state;
+  const specs = state.specs.length ? state.specs : [base];
+  const display = arrange(pagination.pages, specs, columns);
+  const origins = display.origins.map((o, k) => {
+    const spec = specs[pagination.pages[k].spec] ?? base;
+    return columns === 1 ? { x: o.x + (display.width - spec.width) / 2, y: o.y } : o;
+  });
+  const sheetCount = pagination.pages.length;
+  const maxSheetHeight = Math.max(...specs.map((s) => s.height));
+  const fitWidth = available.width > 0 ? Math.min(1, available.width / display.width) : 1;
+  const scale =
+    zoom === "width"
+      ? fitWidth
+      : zoom === "page"
+        ? Math.min(fitWidth, available.height > 0 ? available.height / maxSheetHeight : 1)
+        : zoom / 100;
+  scaleRef.current = scale;
+  const percent = Math.round(scale * 100);
+  const zoomBy = (dir: 1 | -1) => {
+    const next =
+      dir > 0 ? ZOOM_STEPS.find((z) => z > percent + 0.5) ?? 300 : [...ZOOM_STEPS].reverse().find((z) => z < percent - 0.5) ?? 25;
+    setZoom(next);
+  };
+
+  // Feuille courante : celle qui occupe le haut de l'écran.
+  const [current, setCurrent] = useState(0);
+  useEffect(() => {
+    const onScroll = () => {
+      const line = 44 + 40 + Math.min(200, window.innerHeight / 3);
+      let best = 0;
+      sheetEls.current.slice(0, sheetCount).forEach((s, k) => {
+        if (s && s.getBoundingClientRect().top <= line) best = k;
+      });
+      setCurrent(best);
+    };
+    onScroll();
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, [sheetCount, scale, columns]);
+  const goTo = useCallback(
+    (k: number, focus = true) => {
+      const target = Math.max(0, Math.min(sheetCount - 1, k));
+      sheetEls.current[target]?.scrollIntoView({ block: "start", behavior: "smooth" });
+      setCurrent(target);
+      const editor = getEditor();
+      if (focus && editor) focusSheet(editor, state.sheets, target);
+    },
+    [sheetCount, getEditor, state.sheets],
+  );
+
+  // Raccourcis : Pg préc. / Pg suiv., Ctrl+G, zoom.
+  const pageInput = useRef<HTMLInputElement>(null);
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e: KeyboardEvent) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const inside = !!view.current?.contains(document.activeElement) || document.activeElement === document.body;
+    if (!inside || e.defaultPrevented) return;
+    if (!mod && !e.altKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) {
+      e.preventDefault();
+      goTo(current + (e.key === "PageDown" ? 1 : -1));
+    } else if (mod && !e.altKey && e.key.toLowerCase() === "g") {
+      e.preventDefault();
+      pageInput.current?.focus();
+      pageInput.current?.select();
+    } else if (mod && !e.altKey && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      zoomBy(1);
+    } else if (mod && !e.altKey && e.key === "-") {
+      e.preventDefault();
+      zoomBy(-1);
+    } else if (mod && !e.altKey && e.key === "0") {
+      e.preventDefault();
+      setZoom("width");
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const act = async (action: "insert" | "duplicate" | "select" | "delete", k = current) => {
+    // Après la fermeture du menu, qui rend le focus à son bouton : le curseur va ensuite dans la feuille.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const editor = getEditor();
+    if (!editor) return;
+    if (action === "insert") insertBlankSheet(editor, state.sheets, k);
+    else if (action === "duplicate") duplicateSheet(editor, state.sheets, k);
+    else if (action === "select") selectSheet(editor, state.sheets, k);
+    else if (
+      await confirmDialog({ message: t("sheetDeleteConfirm").replace("{n}", String(k + firstNumber)), danger: true })
+    ) {
+      deleteSheet(editor, state.sheets, k);
+      editor.focus();
+      notify(t("sheetDeleted"), { action: { label: t("undoAction"), run: () => editor.undo() } });
+    }
+  };
+
+  const numberOf = (k: number) => k + firstNumber;
+  // (nombre de feuilles, comme dans le PDF)
+  const total = sheetCount;
+  const band = (b: Band, k: number) =>
     (["left", "center", "right"] as const).map((side) => (
       <span
         key={side}
         className={`min-w-0 flex-1 truncate ${side === "center" ? "text-center" : side === "right" ? "text-right" : ""}`}
       >
-        {bandPreview(b[side], ctx, page, state.pages)}
+        {bandPreview(b[side], ctx, numberOf(k), total)}
       </span>
     ));
 
+  const sheetMenu = [
+    { icon: <FilePlus2 size={16} />, label: t("sheetInsert"), onClick: () => void act("insert") },
+    { icon: <Copy size={16} />, label: t("sheetDuplicate"), onClick: () => void act("duplicate") },
+    { icon: <TextSelect size={16} />, label: t("sheetSelect"), onClick: () => void act("select") },
+    "separator" as const,
+    { icon: <Trash2 size={16} />, label: t("sheetDelete"), danger: true, onClick: () => void act("delete") },
+  ];
+
   return (
-    <div ref={view} className="sheet-view px-6 pb-16 pt-6 max-md:px-2">
-      <style>{state.css}</style>
-      <div className="mx-auto" style={{ width: stage.width * scale, height: stage.height * scale }}>
-        <div
-          className="sheet-stage relative origin-top-left"
-          style={{ width: stage.width, height: stage.height, transform: scale < 1 ? `scale(${scale})` : undefined }}
+    <div className="sheet-wrap">
+      <div
+        role="toolbar"
+        aria-label={t("sheetToolbar")}
+        className="no-print sticky top-11 z-[9] mx-auto flex h-10 w-fit max-w-full items-center gap-0.5 rounded-lg bg-bg/95 px-1 text-sm text-muted shadow-[0_0_0_1px_var(--color-line)] backdrop-blur"
+      >
+        <IconButton
+          label={t("sheetThumbnails")}
+          aria-pressed={thumbs}
+          className={thumbs ? "bg-hover text-ink" : ""}
+          onClick={() => {
+            setThumbs(!thumbs);
+            store(THUMBS_KEY, thumbs ? "0" : "1");
+          }}
         >
-          {Array.from({ length: state.pages }, (_, k) => {
-            const origin = sheetOrigin(k, geometry);
-            const showBands = k > 0 || bandsOnFirstPage;
-            return (
+          <GalleryVertical size={16} />
+        </IconButton>
+        <span className="mx-1 h-5 w-px bg-line" />
+        <IconButton label={t("sheetPrev")} onClick={() => goTo(current - 1)} disabled={current === 0}>
+          <ChevronUp size={16} />
+        </IconButton>
+        <label className="flex items-center gap-1 whitespace-nowrap px-1">
+          <span className="max-sm:hidden">{t("sheetPage")}</span>
+          <input
+            key={current}
+            ref={pageInput}
+            title={t("sheetGoTo")}
+            aria-label={t("sheetGoTo")}
+            defaultValue={numberOf(current)}
+            inputMode="numeric"
+            className="h-6 w-9 rounded bg-hover text-center text-ink"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const n = parseInt(e.currentTarget.value, 10);
+                if (Number.isFinite(n)) goTo(n - firstNumber);
+              } else if (e.key === "Escape") getEditor()?.focus();
+            }}
+          />
+          <span>/ {total}</span>
+        </label>
+        <IconButton label={t("sheetNext")} onClick={() => goTo(current + 1)} disabled={current >= sheetCount - 1}>
+          <ChevronDown size={16} />
+        </IconButton>
+        <Menu
+          label={t("sheetMenu")}
+          className="grid size-7 place-items-center rounded-md hover:bg-hover"
+          trigger={<MoreHorizontal size={16} />}
+          items={sheetMenu}
+        />
+        <span className="mx-1 h-5 w-px bg-line" />
+        <IconButton label={t("zoomOut")} onClick={() => zoomBy(-1)}>
+          <ZoomOut size={16} />
+        </IconButton>
+        <button
+          className="h-7 min-w-12 rounded-md px-1 tabular-nums hover:bg-hover"
+          title={t("zoomFitWidth")}
+          onClick={() => setZoom(zoom === "width" ? 100 : "width")}
+        >
+          {percent} %
+        </button>
+        <IconButton label={t("zoomIn")} onClick={() => zoomBy(1)}>
+          <ZoomIn size={16} />
+        </IconButton>
+        <IconButton
+          label={t("zoomFitWidth")}
+          aria-pressed={zoom === "width"}
+          className={`max-sm:hidden ${zoom === "width" ? "bg-hover text-ink" : ""}`}
+          onClick={() => setZoom("width")}
+        >
+          <MoveHorizontal size={16} />
+        </IconButton>
+        <IconButton
+          label={t("zoomFitPage")}
+          aria-pressed={zoom === "page"}
+          className={`max-sm:hidden ${zoom === "page" ? "bg-hover text-ink" : ""}`}
+          onClick={() => setZoom("page")}
+        >
+          <Maximize size={16} />
+        </IconButton>
+        <span className="mx-1 h-5 w-px bg-line max-sm:hidden" />
+        <IconButton
+          label={t("sheetRulers")}
+          aria-pressed={rulers}
+          className={`max-sm:hidden ${rulers ? "bg-hover text-ink" : ""}`}
+          onClick={() => {
+            setRulers(!rulers);
+            store(RULERS_KEY, rulers ? "0" : "1");
+          }}
+        >
+          <Ruler size={16} />
+        </IconButton>
+      </div>
+
+      <div className="flex items-start">
+        {thumbs && (
+          <Thumbnails
+            sheets={state.sheets}
+            specs={specs}
+            pages={pagination.pages}
+            current={current}
+            firstNumber={firstNumber}
+            flow={flow}
+            onPick={(k) => goTo(k)}
+            onMove={(from, to) => {
+              const editor = getEditor();
+              if (editor) moveSheet(editor, state.sheets, from, to);
+            }}
+          />
+        )}
+        <div ref={view} className="sheet-view min-w-0 flex-1 overflow-x-auto px-6 pb-16 pt-4 max-md:px-2">
+          {above}
+          <style>{state.css}</style>
+          <div className="mx-auto" style={{ width: display.width * scale, height: display.height * scale }}>
+            <div
+              className="sheet-stage relative origin-top-left"
+              style={{
+                width: display.width,
+                height: display.height,
+                transform: scale !== 1 ? `scale(${scale})` : undefined,
+              }}
+            >
+              {pagination.pages.map((p, k) => {
+                const spec = specs[p.spec] ?? base;
+                return (
+                  <div
+                    key={k}
+                    ref={(node) => {
+                      sheetEls.current[k] = node;
+                    }}
+                    data-sheet={k}
+                    onMouseDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      e.preventDefault();
+                      const editor = getEditor();
+                      const last = state.sheets[k]?.[state.sheets[k].length - 1];
+                      const block = editor && last && editor.getBlock(last);
+                      if (k < sheetCount - 1 && block && block.type !== "pageBreak" && block.type !== "sectionBreak") {
+                        try {
+                          editor.setTextCursorPosition(block, "end");
+                          editor.focus();
+                          return;
+                        } catch {
+                          /* bloc sans texte */
+                        }
+                      }
+                      onBackgroundClick();
+                    }}
+                    className="sheet absolute cursor-text scroll-mt-24 bg-bg"
+                    style={{ left: origins[k].x, top: origins[k].y, width: spec.width, height: spec.height }}
+                  />
+                );
+              })}
               <div
-                key={k}
-                aria-hidden
-                onMouseDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  e.preventDefault();
-                  onBackgroundClick();
-                }}
-                className="sheet absolute cursor-text bg-bg shadow-[0_0_0_1px_var(--color-line),0_2px_10px_rgba(0,0,0,0.08)]"
-                style={{ left: origin.x, top: origin.y, width: geometry.width, height: geometry.height }}
+                ref={flow}
+                className={`sheet-flow ${scope} absolute`}
+                style={
+                  {
+                    left: origins[0].x + base.margins.left,
+                    top: origins[0].y + base.margins.top,
+                    width: contentWidth(base),
+                    "--page-pad": "0px",
+                    "--sheet-font": `${fontSize}pt`,
+                    "--sheet-content-h": `${contentHeight(base)}px`,
+                  } as React.CSSProperties
+                }
               >
-                {showBands && (
-                  <>
-                    <div
-                      className="pointer-events-none absolute flex items-end gap-2 pb-[3mm] text-[8.5pt] leading-none text-faint"
-                      style={{ left: m.left, right: m.right, top: 0, height: m.top }}
-                    >
-                      {band(bands.header, k + 1)}
-                    </div>
-                    <div
-                      className="pointer-events-none absolute flex items-start gap-2 pt-[3mm] text-[8.5pt] leading-none text-faint"
-                      style={{ left: m.left, right: m.right, bottom: 0, height: m.bottom }}
-                    >
-                      {band(bands.footer, k + 1)}
-                    </div>
-                  </>
-                )}
+                {children}
               </div>
-            );
-          })}
-          <div
-            ref={flow}
-            className={`sheet-flow ${scope} absolute`}
-            style={
-              {
-                left: m.left,
-                top: m.top,
-                width: geometry.width - m.left - m.right,
-                "--page-pad": "0px",
-                "--sheet-font": `${fontSize}pt`,
-                "--sheet-content-h": `${geometry.height - m.top - m.bottom}px`,
-              } as React.CSSProperties
-            }
-          >
-            {children}
+              <SheetChrome
+                pages={pagination.pages}
+                specs={specs}
+                origins={origins}
+                notes={state.notes}
+                bands={bands}
+                showBands={(k) => k > 0 || bandsOnFirstPage}
+                band={band}
+                columns={columns}
+                rulers={rulers}
+                rulerMargins={mm}
+                scale={scale}
+                onRulerDrag={(next, done) => {
+                  if (done) {
+                    setDragMargins(null);
+                    onMarginsChange?.(next);
+                  } else setDragMargins(next);
+                }}
+                labels={{ top: t("marginTop"), bottom: t("marginBottom"), left: t("marginLeft"), right: t("marginRight") }}
+              />
+              {overlay}
+              <div ref={noteProbe} aria-hidden className="pointer-events-none invisible absolute left-0 top-0" />
+            </div>
           </div>
-          {overlay}
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Habillage des feuilles posé au-dessus du texte : marges masquées (rien ne déborde, comme à
+ * l'impression), contour, en-tête, pied de page, notes et règles.
+ */
+function SheetChrome({
+  pages,
+  specs,
+  origins,
+  notes,
+  showBands,
+  bands,
+  band,
+  columns,
+  rulers,
+  rulerMargins,
+  scale,
+  onRulerDrag,
+  labels,
+}: {
+  pages: Pagination["pages"];
+  specs: PageSpec[];
+  origins: { x: number; y: number }[];
+  notes: Map<string, { number: number; text: string }>;
+  showBands: (k: number) => boolean;
+  bands: { header: Band; footer: Band };
+  band: (b: Band, k: number) => React.ReactNode;
+  columns: 1 | 2;
+  rulers: boolean;
+  rulerMargins: Margins;
+  scale: number;
+  onRulerDrag: (margins: Margins, done: boolean) => void;
+  labels: Record<keyof Margins, string>;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      {pages.map((p, k) => {
+        const spec = specs[p.spec] ?? specs[0];
+        const m = spec.margins;
+        const o = origins[k];
+        const below = columns === 1 && k < pages.length - 1 ? SHEET_GAP : 0;
+        return (
+          <div key={k}>
+            {/* Marges haute et basse (et l'espace sous la feuille) : masquent ce qui déborde. */}
+            {/* (Le fond de la feuille, papier quadrillé compris, est repris dans les marges.) */}
+            <div className="sheet-mask absolute bg-bg" style={{ left: o.x, top: o.y, width: spec.width, height: m.top }} />
+            <div
+              className="sheet-mask absolute bg-bg"
+              style={{
+                left: o.x,
+                top: o.y + spec.height - m.bottom,
+                width: spec.width,
+                height: m.bottom,
+                backgroundPosition: `0 ${-(spec.height - m.bottom)}px`,
+              }}
+            />
+            {below > 0 && (
+              <div
+                className="absolute bg-bg"
+                style={{ left: o.x - 2, top: o.y + spec.height, width: spec.width + 4, height: below }}
+              />
+            )}
+            <div
+              className="absolute rounded-[1px] shadow-[0_0_0_1px_var(--color-line),0_2px_10px_rgba(0,0,0,0.08)]"
+              style={{ left: o.x, top: o.y, width: spec.width, height: spec.height }}
+            />
+            {showBands(k) && (
+              <>
+                <div
+                  className="absolute flex items-end gap-2 pb-[3mm] text-[8.5pt] leading-none text-faint"
+                  style={{ left: o.x + m.left, width: spec.width - m.left - m.right, top: o.y, height: m.top }}
+                >
+                  {band(bands.header, k)}
+                </div>
+                <div
+                  className="absolute flex items-start gap-2 pt-[3mm] text-[8.5pt] leading-none text-faint"
+                  style={{
+                    left: o.x + m.left,
+                    width: spec.width - m.left - m.right,
+                    top: o.y + spec.height - m.bottom,
+                    height: m.bottom,
+                  }}
+                >
+                  {band(bands.footer, k)}
+                </div>
+              </>
+            )}
+            {p.footnotes.length > 0 && (
+              <div
+                className="absolute"
+                style={{
+                  left: o.x + m.left,
+                  width: columnWidth(spec),
+                  top: o.y + spec.height - m.bottom - p.footnoteHeight - FOOTNOTE_SEPARATOR,
+                }}
+              >
+                <div className="sheet-note-rule" style={{ height: FOOTNOTE_SEPARATOR }} />
+                {p.footnotes.map((key) => {
+                  const n = notes.get(key);
+                  return (
+                    <div key={key} className="sheet-note">
+                      {n ? `${n.number}. ${n.text}` : ""}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {rulers && (
+              <div
+                className="absolute border border-dashed border-accent/40"
+                style={{
+                  left: o.x + m.left,
+                  top: o.y + m.top,
+                  width: spec.width - m.left - m.right,
+                  height: spec.height - m.top - m.bottom,
+                }}
+              />
+            )}
+            {rulers && k === 0 && (
+              <RulerHandles origin={o} spec={spec} margins={rulerMargins} scale={scale} onDrag={onRulerDrag} labels={labels} />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Règles de la première feuille : graduations en centimètres et poignées pour tirer les marges. */
+function RulerHandles({
+  origin,
+  spec,
+  margins,
+  scale,
+  onDrag,
+  labels,
+}: {
+  origin: { x: number; y: number };
+  spec: PageSpec;
+  margins: Margins;
+  scale: number;
+  onDrag: (margins: Margins, done: boolean) => void;
+  labels: Record<keyof Margins, string>;
+}) {
+  const R = 14;
+  const cmX = Math.floor(spec.width / (10 * MM));
+  const cmY = Math.floor(spec.height / (10 * MM));
+  const start = (side: keyof Margins) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const from = { x: e.clientX, y: e.clientY };
+    const initial = margins[side];
+    let last = margins;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - from.x) / scale / MM;
+      const dy = (ev.clientY - from.y) / scale / MM;
+      const delta = side === "left" ? dx : side === "right" ? -dx : side === "top" ? dy : -dy;
+      const value = Math.round(Math.min(80, Math.max(0, initial + delta)) * 2) / 2;
+      last = { ...margins, [side]: value };
+      onDrag(last, false);
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      onDrag(last, true);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+  const m = spec.margins;
+  const handle = (side: keyof Margins, style: React.CSSProperties, vertical: boolean) => (
+    <div
+      role="slider"
+      aria-label={labels[side]}
+      aria-valuenow={margins[side]}
+      aria-valuemin={0}
+      aria-valuemax={80}
+      tabIndex={0}
+      title={`${labels[side]} : ${margins[side]} mm`}
+      onPointerDown={start(side)}
+      onKeyDown={(e) => {
+        const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const dir = side === "right" || side === "bottom" ? -step : step;
+        onDrag({ ...margins, [side]: Math.min(80, Math.max(0, margins[side] + dir)) }, true);
+      }}
+      className={`pointer-events-auto absolute z-[1] rounded-sm bg-accent/80 hover:bg-accent ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
+      style={style}
+    />
+  );
+  return (
+    <>
+      <div
+        className="sheet-ruler absolute"
+        style={{ left: origin.x, top: origin.y - R - 2, width: spec.width, height: R }}
+      >
+        <div className="absolute inset-y-0 bg-bg" style={{ left: m.left, right: m.right }} />
+        {Array.from({ length: cmX + 1 }, (_, i) => (
+          <span key={i} className="absolute bottom-0 w-px bg-faint" style={{ left: i * 10 * MM, height: i % 5 ? 4 : 8 }} />
+        ))}
+        {handle("left", { left: m.left - 4, top: 0, width: 8, height: R }, false)}
+        {handle("right", { left: spec.width - m.right - 4, top: 0, width: 8, height: R }, false)}
+      </div>
+      <div
+        className="sheet-ruler absolute"
+        style={{ left: origin.x - R - 2, top: origin.y, width: R, height: spec.height }}
+      >
+        <div className="absolute inset-x-0 bg-bg" style={{ top: m.top, bottom: m.bottom }} />
+        {Array.from({ length: cmY + 1 }, (_, i) => (
+          <span key={i} className="absolute right-0 h-px bg-faint" style={{ top: i * 10 * MM, width: i % 5 ? 4 : 8 }} />
+        ))}
+        {handle("top", { top: m.top - 4, left: 0, height: 8, width: R }, true)}
+        {handle("bottom", { top: spec.height - m.bottom - 4, left: 0, height: 8, width: R }, true)}
+      </div>
+    </>
+  );
+}
+
+/** Panneau des feuilles : aperçu du début de chaque feuille ; un clic y mène, un glisser la déplace. */
+function Thumbnails({
+  sheets,
+  specs,
+  pages,
+  current,
+  firstNumber,
+  flow,
+  onPick,
+  onMove,
+}: {
+  sheets: string[][];
+  specs: PageSpec[];
+  pages: Pagination["pages"];
+  current: number;
+  firstNumber: number;
+  flow: React.RefObject<HTMLDivElement | null>;
+  onPick: (k: number) => void;
+  onMove: (from: number, to: number) => void;
+}) {
+  const t = useT();
+  const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
+  const excerpt = (ids: string[]) => {
+    const el = flow.current;
+    if (!el) return "";
+    let text = "";
+    for (const id of ids) {
+      const outer = el.querySelector(`.bn-block-outer[data-id="${safeId(id)}"]`);
+      for (const c of outer?.querySelectorAll(".bn-inline-content, pre code") ?? []) text += ` ${c.textContent ?? ""}`;
+      if (text.length > 160) break;
+    }
+    return text.trim().slice(0, 160);
+  };
+  return (
+    <nav
+      aria-label={t("sheetThumbnails")}
+      className="no-print sticky top-[100px] max-h-[calc(100dvh-110px)] w-36 shrink-0 overflow-y-auto px-3 pb-6 pt-4 max-md:hidden"
+    >
+      <p className="mb-2 text-[11px] text-faint">{t("sheetThumbHint")}</p>
+      {pages.map((p, k) => {
+        const spec = specs[p.spec] ?? specs[0];
+        const text = excerpt(sheets[k] ?? []);
+        return (
+          <button
+            key={k}
+            draggable={sheets[k]?.length > 0}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              setDrag({ from: k, over: k });
+            }}
+            onDragOver={(e) => {
+              if (!drag) return;
+              e.preventDefault();
+              if (drag.over !== k) setDrag({ ...drag, over: k });
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (drag && drag.from !== k) onMove(drag.from, k);
+              setDrag(null);
+            }}
+            onDragEnd={() => setDrag(null)}
+            onClick={() => onPick(k)}
+            aria-current={k === current ? "page" : undefined}
+            className={`mb-3 block w-full text-left ${drag && drag.over === k && drag.from !== k ? "translate-y-1" : ""}`}
+          >
+            <span
+              className={`block overflow-hidden rounded-[2px] bg-bg p-1.5 text-[6px] leading-[1.35] text-muted shadow-[0_0_0_1px_var(--color-line)] ${
+                k === current ? "outline outline-2 outline-accent" : ""
+              } ${drag?.from === k ? "opacity-40" : ""}`}
+              style={{ aspectRatio: `${spec.width} / ${spec.height}` }}
+            >
+              {text || <span className="text-faint">{p.continued ? "…" : t("sheetEmpty")}</span>}
+            </span>
+            <span className="mt-1 block text-center text-[11px] text-faint">{k + firstNumber}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }

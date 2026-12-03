@@ -1,4 +1,4 @@
-import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core";
+import { filterSuggestionItems, formatKeyboardShortcut, insertOrUpdateBlockForSlashMenu } from "@blocknote/core";
 import { syntaxHighlighter } from "./highlight";
 import { en, fr } from "@blocknote/core/locales";
 import { withCollaboration, yDocToBlocks } from "@blocknote/core/yjs";
@@ -20,8 +20,13 @@ import {
   multiColumnDropCursor,
 } from "@blocknote/xl-multi-column";
 import {
+  Columns2,
   FileText,
   Layers,
+  RectangleHorizontal,
+  RectangleVertical,
+  SeparatorHorizontal,
+  Superscript,
   ListTree,
   Mic,
   PenLine,
@@ -40,6 +45,7 @@ import { Comments } from "./Comments";
 import { CopyBlockButton } from "./CopyBlock";
 import { CropHost, ImageToolbarButtons } from "./ImageTools";
 import { inkArray } from "./ink";
+import { currentSection, pageBreakShortcut, setTextSpacers, sheetSpacers, type TextSpacer } from "./pageFlow";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
@@ -136,6 +142,10 @@ export type PageEditorHandle = {
   docState: () => string;
   /** Donne la légende `text` aux images qui n'en ont pas ; renvoie leur nombre. */
   addCaptions: (text: string) => number;
+  /** Espaces de coupure des feuilles A4 (voir pageFlow.tsx). */
+  setSheetSpacers: (spacers: TextSpacer[]) => void;
+  /** Éditeur lui-même (actions sur les feuilles). */
+  editor: () => NautilaEditor;
 };
 
 type Props = {
@@ -244,7 +254,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         ...(lang === "fr" ? fr : en),
         multi_column: columnLocales[lang],
       },
-      extensions: [syntaxHighlighter, mathInput],
+      extensions: [syntaxHighlighter, mathInput, pageBreakShortcut, sheetSpacers],
       dropCursor: multiColumnDropCursor,
       uploadFile: async (file: File) => {
         try {
@@ -286,6 +296,8 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         editor.focus();
       },
       focusEnd: () => focusEnd(),
+      setSheetSpacers: (spacers) => editor.prosemirrorView && setTextSpacers(editor.prosemirrorView, spacers),
+      editor: () => editor,
       addCaptions: (text) => {
         const targets: string[] = [];
         const walk = (blocks: typeof editor.document) => {
@@ -367,7 +379,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     // Empreinte du contenu sans les identifiants de blocs : sert à ignorer les écritures d'initialisation.
     // (les dessins comptent aussi : un premier trait sur une page intacte doit être enregistré)
     const signature = () =>
-      JSON.stringify([editorRef.current.document, inkArray(doc).length], (k, v) => (k === "id" ? undefined : v));
+      JSON.stringify([editorRef.current.document, inkArray(doc).length, doc.getMap("sheet").toJSON()], (k, v) => (k === "id" ? undefined : v));
     let baseline: string | undefined;
     try {
       baseline = signature();
@@ -474,6 +486,54 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
   ];
 
   const layoutItems = (): DefaultReactSuggestionItem[] => [
+    {
+      title: t("pageBreak"),
+      subtext: t("pageBreakSub"),
+      aliases: ["saut", "page", "break", "nouvelle page", "pagebreak"],
+      group: t("groupLayout"),
+      badge: formatKeyboardShortcut("Mod+Enter"),
+      icon: <SeparatorHorizontal size={18} />,
+      onItemClick: () => {
+        const inserted = insertOrUpdateBlockForSlashMenu(editor, { type: "pageBreak" } as never);
+        // Le curseur continue sous le saut, sur une ligne vide.
+        const next = editor.getNextBlock(inserted);
+        const empty = next?.type === "paragraph" && Array.isArray(next.content) && next.content.length === 0;
+        const target = empty ? next : editor.insertBlocks([{ type: "paragraph" }], inserted, "after")[0];
+        editor.setTextCursorPosition(target, "start");
+      },
+    },
+    ...(
+      [
+        ["sectionLandscape", "landscape", 1, ["paysage", "landscape", "section"], RectangleHorizontal],
+        ["sectionPortrait", "portrait", 1, ["portrait", "section"], RectangleVertical],
+        ["sectionTwoColumns", "portrait", 2, ["colonnes", "columns", "article", "section"], Columns2],
+      ] as const
+    ).map(([key, orientation, columns, aliases, Icon]) => ({
+      title: t(key),
+      subtext: t("sectionSub"),
+      aliases: [...aliases],
+      group: t("groupLayout"),
+      icon: <Icon size={18} />,
+      onItemClick: () => {
+        // Les colonnes gardent l'orientation de la section en cours (et inversement).
+        const current = currentSection(editor as never);
+        insertOrUpdateBlockForSlashMenu(editor, {
+          type: "sectionBreak",
+          props:
+            key === "sectionTwoColumns"
+              ? { orientation: current.orientation, columns }
+              : { orientation, columns: current.columns },
+        } as never);
+      },
+    })),
+    {
+      title: t("footnote"),
+      subtext: t("footnoteSub"),
+      aliases: ["note", "footnote", "bas de page", "renvoi"],
+      group: t("groupLayout"),
+      icon: <Superscript size={18} />,
+      onItemClick: () => editor.insertInlineContent([{ type: "footnote", props: { text: "" } }] as never),
+    },
     {
       title: t("callout"),
       subtext: t("calloutSub"),
@@ -592,6 +652,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         theme={dark ? "dark" : "light"}
         slashMenu={false}
         formattingToolbar={false}
+        style={{ "--page-break-label": JSON.stringify(t("pageBreak")) } as React.CSSProperties}
       >
         <FormattingToolbarController
           formattingToolbar={() => (

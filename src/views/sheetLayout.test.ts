@@ -1,75 +1,183 @@
 import { describe, expect, it } from "vitest";
-import { movesCss, paginate, sheetOrigin, stageSize, SHEET_GAP, type SheetGeometry } from "./sheetLayout";
+import {
+  arrange,
+  blockCss,
+  COLUMN_GAP,
+  FOOTNOTE_SEPARATOR,
+  paginate,
+  SHEET_GAP,
+  type FlowBlock,
+  type PageSpec,
+} from "./sheetLayout";
 
 // Feuille de 1000 px, marges de 100 px : 800 px de texte par feuille.
-const g: SheetGeometry = { width: 600, height: 1000, margins: { top: 100, right: 50, bottom: 100, left: 50 }, columns: 1 };
-const block = (id: string, top: number, height: number) => ({ id, top, height });
+const A: PageSpec = { width: 600, height: 1000, margins: { top: 100, right: 50, bottom: 100, left: 50 }, columns: 1 };
+const LANDSCAPE: PageSpec = { ...A, width: 1000, height: 600 };
+const TWO_COLS: PageSpec = { ...A, columns: 2 };
+const block = (id: string, top: number, height: number, extra: Partial<FlowBlock> = {}): FlowBlock => ({
+  id,
+  top,
+  height,
+  section: 0,
+  ...extra,
+});
+const where = (r: ReturnType<typeof paginate>, id: string) => {
+  const p = r.placements.find((x) => x.id === id)!;
+  return [p.page, p.column, Math.round(p.y)];
+};
 
 describe("pagination des feuilles", () => {
   it("laisse en place ce qui tient sur la première feuille", () => {
-    expect(paginate([block("a", 0, 300), block("b", 310, 300)], g)).toEqual({ pages: 1, moves: [] });
+    const r = paginate([block("a", 0, 300), block("b", 310, 300)], [A]);
+    expect(r.pages).toHaveLength(1);
+    expect(where(r, "b")).toEqual([0, 0, 310]);
+    expect(r.spacers).toEqual([]);
   });
 
-  it("passe en haut de la feuille suivante le bloc qui dépasserait, puis décale la suite", () => {
-    const { pages, moves } = paginate([block("a", 0, 500), block("b", 510, 400), block("c", 920, 50)], g);
-    expect(pages).toBe(2);
-    // b : en haut de la zone de texte de la feuille 2 (1000 + écart), sans l'espace de 10 px qui le précédait.
-    expect(moves[0]).toEqual({ id: "b", dx: 0, dy: 1000 + SHEET_GAP - 510 });
+  it("passe en haut de la feuille suivante le bloc qui dépasserait, sans l'espace qui le précédait", () => {
+    const r = paginate([block("a", 0, 500), block("b", 510, 400), block("c", 920, 50)], [A]);
+    expect(r.pages).toHaveLength(2);
+    expect(where(r, "b")).toEqual([1, 0, 0]);
     // c suit b avec le même écart qu'avant.
-    expect(moves[1]).toEqual({ id: "c", dx: 0, dy: 1000 + SHEET_GAP + 410 - 920 });
+    expect(where(r, "c")).toEqual([1, 0, 410]);
+    expect(r.pages[1].blocks).toEqual(["b", "c"]);
+    // b pourrait être coupé si l'on connaissait ses lignes.
+    expect(r.wanted).toEqual(["b"]);
   });
 
-  it("met les feuilles côte à côte sur deux colonnes", () => {
-    const two = { ...g, columns: 2 as const };
-    const { pages, moves } = paginate([block("a", 0, 700), block("b", 700, 700), block("c", 1400, 700)], two);
-    expect(pages).toBe(3);
-    expect(moves).toEqual([
-      { id: "b", dx: 600 + SHEET_GAP, dy: -700 },
-      { id: "c", dx: 0, dy: 1000 + SHEET_GAP - 1400 },
-    ]);
-    expect(sheetOrigin(3, two)).toEqual({ x: 600 + SHEET_GAP, y: 1000 + SHEET_GAP });
-    expect(stageSize(3, two)).toEqual({ width: 1200 + SHEET_GAP, height: 2000 + SHEET_GAP });
-    expect(stageSize(1, two)).toEqual({ width: 600, height: 1000 });
-  });
-
-  it("fait changer de feuille ensemble une image flottante et ce qui l'entoure", () => {
-    const { pages, moves } = paginate([block("a", 0, 600), block("img", 610, 400), block("p", 610, 80), block("q", 690, 80)], g);
-    expect(pages).toBe(2);
-    const dy = 1000 + SHEET_GAP - 610;
-    expect(moves).toEqual([
-      { id: "img", dx: 0, dy },
-      { id: "p", dx: 0, dy },
-      { id: "q", dx: 0, dy },
-    ]);
-  });
-
-  it("garde à côté de l'image flottante le paragraphe qui l'entoure", () => {
-    // Image flottante de 300 px, puis deux paragraphes qui commencent à sa hauteur.
-    const blocks = [block("img", 0, 300), block("p1", 0, 120), block("p2", 120, 120)];
-    expect(paginate(blocks, g)).toEqual({ pages: 1, moves: [] });
-    // Sur la deuxième feuille, le décalage est le même pour l'image et ce qui l'entoure.
-    const later = paginate([block("a", 0, 700), block("img", 710, 300), block("p", 710, 100)], g);
-    expect(later.moves).toEqual([
-      { id: "img", dx: 0, dy: 1000 + SHEET_GAP - 710 },
-      { id: "p", dx: 0, dy: 1000 + SHEET_GAP - 710 },
-    ]);
-  });
-
-  it("laisse déborder un bloc plus haut qu'une feuille, la suite reprend après lui", () => {
-    // 1700 px depuis le haut de la feuille 1 : 800 de texte, 228 entre les deux zones, reste 672 sur la feuille 2.
-    const { pages, moves } = paginate([block("big", 0, 1700), block("after", 1700, 100)], g);
-    expect(pages).toBe(2);
-    // En une seule colonne, la suite est déjà à sa place : rien à déplacer.
-    expect(moves).toEqual([]);
-    // Le bloc suivant qui ne tient plus passe à la feuille 3.
-    const next = paginate([block("big", 0, 1700), block("after", 1700, 200)], g);
-    expect(next.pages).toBe(3);
-    expect(next.moves).toEqual([{ id: "after", dx: 0, dy: 2 * (1000 + SHEET_GAP) - 1700 }]);
-  });
-
-  it("produit une feuille de style sûre", () => {
-    expect(movesCss(".s", [{ id: 'x"] body {', dx: 1, dy: 2 }])).toBe(
-      '.s .bn-block-outer[data-id="xbody"] { transform: translate(1px, 2px); }',
+  it("respecte les sauts de page et la nouvelle page avant un Titre 1", () => {
+    const r = paginate(
+      [
+        block("a", 0, 100),
+        block("br", 100, 2, { kind: "pageBreak" }),
+        block("b", 102, 100),
+        block("h", 202, 40, { breakBefore: true }),
+        block("c", 242, 40),
+      ],
+      [A],
     );
+    expect(r.pages).toHaveLength(3);
+    expect(where(r, "br")).toEqual([0, 0, 100]);
+    expect(where(r, "b")).toEqual([1, 0, 0]);
+    expect(where(r, "h")).toEqual([2, 0, 0]);
+    // Un saut en tout début de feuille ne laisse pas de feuille vide.
+    expect(paginate([block("br", 0, 2, { kind: "pageBreak" }), block("a", 2, 50)], [A]).pages).toHaveLength(1);
+  });
+
+  it("ne laisse pas un titre seul en bas de feuille", () => {
+    const r = paginate(
+      [block("a", 0, 740), block("h", 740, 40, { keepWithNext: true }), block("p", 780, 100)],
+      [A],
+    );
+    expect(where(r, "h")).toEqual([1, 0, 0]);
+    expect(where(r, "p")).toEqual([1, 0, 40]);
+  });
+
+  it("coupe un long paragraphe entre deux lignes, avec deux lignes au moins de chaque côté", () => {
+    // Paragraphe de 10 lignes de 30 px, posé à 650 : 5 lignes tiennent (650 + 150 = 800).
+    const lines = Array.from({ length: 9 }, (_, k) => (k + 1) * 30);
+    const r = paginate([block("a", 0, 640), block("p", 650, 300, { lines }), block("q", 950, 30)], [A]);
+    expect(r.pages).toHaveLength(2);
+    expect(r.spacers).toEqual([{ id: "p", offset: 150, height: 1000 + SHEET_GAP - (650 + 150) }]);
+    expect(r.pages[1].continued).toBe(true);
+    // La suite du paragraphe occupe 150 px en haut de la feuille 2, q vient après.
+    const q = r.placements.find((x) => x.id === "q")!;
+    expect([q.page, Math.round(q.y)]).toEqual([1, 150]);
+    expect(q.spacerAbove).toBe(r.spacers[0].height);
+
+    // Une seule ligne tiendrait : le paragraphe passe entier sur la feuille suivante.
+    const r2 = paginate([block("a", 0, 760), block("p", 770, 300, { lines })], [A]);
+    expect(r2.spacers).toEqual([]);
+    expect(where(r2, "p")).toEqual([1, 0, 0]);
+  });
+
+  it("coupe plusieurs fois un bloc plus long qu'une feuille", () => {
+    const lines = Array.from({ length: 59 }, (_, k) => (k + 1) * 30);
+    const r = paginate([block("p", 0, 1800, { lines })], [A]);
+    expect(r.pages).toHaveLength(3);
+    expect(r.spacers.map((s) => s.offset)).toEqual([780, 1560]);
+  });
+
+  it("coupe un tableau en décalant ses rangées, sans pousser la suite du flux", () => {
+    const lines = Array.from({ length: 9 }, (_, k) => (k + 1) * 30);
+    const r = paginate([block("a", 0, 640), block("t", 650, 300, { lines, splitByTransform: true }), block("q", 950, 30)], [A]);
+    expect(r.spacers).toEqual([{ id: "t", offset: 150, height: 1000 + SHEET_GAP - 800, transform: true }]);
+    const q = r.placements.find((x) => x.id === "q")!;
+    expect([q.page, Math.round(q.y), q.spacerAbove]).toEqual([1, 150, 0]);
+  });
+
+  it("garde ensemble une image flottante et le texte qui l'entoure", () => {
+    const r = paginate([block("a", 0, 600), block("img", 610, 400), block("p", 610, 80), block("q", 690, 80)], [A]);
+    expect(where(r, "img")).toEqual([1, 0, 0]);
+    expect(where(r, "p")).toEqual([1, 0, 0]);
+    expect(where(r, "q")).toEqual([1, 0, 80]);
+  });
+
+  it("remplit les colonnes de texte avant de changer de feuille", () => {
+    const r = paginate([block("a", 0, 500), block("b", 500, 500), block("c", 1000, 500)], [TWO_COLS]);
+    expect(where(r, "b")).toEqual([0, 1, 0]);
+    expect(where(r, "c")).toEqual([1, 0, 0]);
+  });
+
+  it("commence chaque section sur une nouvelle feuille, à sa taille", () => {
+    const r = paginate(
+      [
+        block("a", 0, 100),
+        block("s", 100, 30, { kind: "sectionBreak" }),
+        block("b", 130, 100, { section: 1 }),
+      ],
+      [A, LANDSCAPE],
+    );
+    expect(r.pages.map((p) => p.spec)).toEqual([0, 1]);
+    expect(where(r, "b")).toEqual([1, 0, 0]);
+    const { origins, width, height } = arrange(r.pages, [A, LANDSCAPE], 1);
+    expect(origins).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 1000 + SHEET_GAP },
+    ]);
+    expect([width, height]).toEqual([1000, 1600 + SHEET_GAP]);
+    const side = arrange(r.pages, [A, LANDSCAPE], 2);
+    expect(side.origins[1]).toEqual({ x: 600 + SHEET_GAP, y: 0 });
+    expect([side.width, side.height]).toEqual([1600 + SHEET_GAP, 1000]);
+  });
+
+  it("passe en deux colonnes sur la même feuille quand le format ne change pas", () => {
+    const r = paginate(
+      [
+        block("a", 0, 200),
+        block("s", 200, 30, { kind: "sectionBreak" }),
+        block("b", 230, 500, { section: 1 }),
+        block("c", 730, 400, { section: 1 }),
+        block("s2", 1130, 30, { section: 1, kind: "sectionBreak" }),
+        block("d", 1160, 30, { section: 2 }),
+      ],
+      [A, TWO_COLS, A],
+    );
+    expect(where(r, "b")).toEqual([0, 0, 230]);
+    // c ne tient plus sous b : il part en haut de la deuxième colonne, au niveau où les colonnes commencent.
+    expect(where(r, "c")).toEqual([0, 1, 230]);
+    // Retour à une colonne : sous la plus longue des deux.
+    expect(where(r, "d")).toEqual([0, 0, 760]);
+    expect(r.pages).toHaveLength(1);
+  });
+
+  it("réserve la place des notes de bas de page sur la feuille de leur appel", () => {
+    const note = { key: "1", offset: 10, height: 60 };
+    // 760 + 40 = 800 tiendrait sans la note : avec elle (60 + filet), le bloc passe à la feuille suivante.
+    const r = paginate([block("a", 0, 760), block("b", 760, 40, { footnotes: [note] })], [A]);
+    expect(where(r, "b")).toEqual([1, 0, 0]);
+    expect(r.pages[1].footnotes).toEqual(["1"]);
+    expect(r.pages[1].footnoteHeight).toBe(60);
+    const fits = paginate([block("a", 0, 600), block("b", 600, 40, { footnotes: [note] })], [A]);
+    expect(fits.pages).toHaveLength(1);
+    expect(600 + 40 + 60 + FOOTNOTE_SEPARATOR).toBeLessThanOrEqual(800);
+  });
+
+  it("écrit les déplacements et largeurs des blocs (identifiants filtrés)", () => {
+    expect(blockCss(".s", [{ id: "a1", dx: 0, dy: 10.4, width: 300 }])).toBe(
+      '.s .bn-block-outer[data-id="a1"] { transform: translate(0px, 10px); width: 300px; }',
+    );
+    expect(blockCss(".s", [{ id: '"]{}', dy: 5 }, { id: "b", dx: 0, dy: 0 }])).toBe("");
+    expect(COLUMN_GAP).toBeGreaterThan(0);
   });
 });

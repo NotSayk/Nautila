@@ -54,6 +54,11 @@ describe("printCss", () => {
     expect(css).toContain('@bottom-center { content: counter(page) " / " counter(pages);');
   });
 
+  it("fait commencer la numérotation au numéro choisi", () => {
+    expect(printCss(settings({}), ctx, 0)).toContain("@page :first { counter-increment: page 0; }");
+    expect(printCss(settings({}), ctx, 1)).not.toContain("counter-increment");
+  });
+
   it("vide les zones de la première page si demandé", () => {
     expect(printCss(settings({ bandsOnFirstPage: false }), ctx)).toContain('@page :first { @top-left { content: ""; }');
     expect(printCss(settings({}), ctx)).not.toContain("@page :first");

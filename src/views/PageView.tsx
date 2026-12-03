@@ -27,11 +27,17 @@ import {
   Type,
   PenLine,
   Users,
+  Heading,
+  BookOpen,
+  Hash,
+  RotateCcw,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { InkLayer } from "../editor/InkLayer";
 import { inkArray, inkByBlock } from "../editor/ink";
+import type { TextSpacer } from "../editor/pageFlow";
+import { useSheetSettings, writeSheetSettings } from "../editor/sheetSettings";
 import { download } from "../data/backup";
 import { saveFile } from "../data/files";
 import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
@@ -187,6 +193,10 @@ export function PageView({ id }: { id: string }) {
   const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
   const [drawing, setDrawing] = useState(false);
   const stopDrawing = useCallback(() => setDrawing(false), []);
+  /** Réglages de la page en feuilles A4 (titre affiché, marges, page de garde, numérotation). */
+  const sheetSettings = useSheetSettings(ydoc);
+  const setSheetSpacers = useCallback((spacers: TextSpacer[]) => editor.current?.setSheetSpacers(spacers), []);
+  const [numberPicker, setNumberPicker] = useState<DOMRect | null>(null);
   useEffect(() => setDrawing(false), [id]);
   const [commentCount, setCommentCount] = useState(0);
   const [newTag, setNewTag] = useState("");
@@ -343,7 +353,7 @@ export function PageView({ id }: { id: string }) {
     };
     const css = [
       textStyle && (print?.applyStyle ?? true) ? styleCss(textStyle.config, "html", EXPORT_SELECTORS, true) : "",
-      print ? printCss(print, bandContext()) : "",
+      print ? printCss(print, bandContext(), sheet ? sheetSettings.firstNumber : 1) : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -359,7 +369,18 @@ export function PageView({ id }: { id: string }) {
   };
 
   // Le PDF est le même document que l'export HTML, imprimé sans l'interface de l'application.
-  const exportPdf = async (settings: PrintSettings) => {
+  const exportPdf = async (chosen: PrintSettings) => {
+    // Feuille A4 : marges, page de garde et titre sont ceux de la page, comme à l'écran.
+    const settings: PrintSettings = sheet
+      ? {
+          ...chosen,
+          margins: sheetSettings.margins ?? chosen.margins,
+          bandsOnFirstPage: !sheetSettings.cover && chosen.bandsOnFirstPage,
+          showTitle: sheetSettings.showTitle,
+          showIcon: sheetSettings.showTitle,
+          showTags: sheetSettings.showTitle && chosen.showTags,
+        }
+      : chosen;
     let html: string;
     try {
       html = await standaloneHtml(settings);
@@ -392,6 +413,124 @@ export function PageView({ id }: { id: string }) {
     }
     download(fileName("md"), `# ${title || t("untitled")}\n\n${body}`, "text/markdown");
   };
+
+  /** Icône, titre et étiquettes : sur la première feuille, ou au-dessus des feuilles s'ils n'y sont pas. */
+  const head = (
+        <div className={`group px-(--page-pad) ${sheet ? (sheetSettings.showTitle ? "pt-1" : "mx-auto max-w-[760px] pb-2 pt-4") : page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
+          {hasIcon && (
+            <button
+              ref={iconRef}
+              aria-label={t("addIcon")}
+              disabled={!!page.locked}
+              onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
+              title={page.locked ? undefined : t("changeIcon")}
+              className={`group/icon relative -ml-1 mb-1 grid size-[72px] place-items-center rounded-md text-[60px] leading-none enabled:hover:bg-hover ${
+                page.cover ? "-mt-9" : ""
+              }`}
+            >
+              {page.icon || <PageIcon page={page} size={60} />}
+              {!page.locked && (
+                <span
+                  aria-hidden
+                  className="no-print pointer-events-none absolute inset-0 grid place-items-center rounded-md bg-bg/55 text-muted opacity-0 transition-opacity group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100"
+                >
+                  <Plus size={30} strokeWidth={1.75} />
+                </span>
+              )}
+            </button>
+          )}
+          {!page.locked && (!hasIcon || !page.cover) && (
+            <div className="no-print -ml-1.5 mb-1 flex h-7 gap-1 text-faint opacity-0 focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
+              {!hasIcon && (
+                <button
+                  onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
+                  className="flex items-center gap-1.5 rounded px-1.5 hover:bg-hover"
+                >
+                  <SmilePlus size={16} />
+                  {t("addIcon")}
+                </button>
+              )}
+              {!page.cover && (
+                <button
+                  onClick={(e) => setCoverPicker(e.currentTarget.getBoundingClientRect())}
+                  className="flex items-center gap-1.5 rounded px-1.5 hover:bg-hover"
+                >
+                  <ImagePlus size={16} />
+                  {t("addCover")}
+                </button>
+              )}
+            </div>
+          )}
+          {picker && (
+            <IconPicker
+              anchor={picker}
+              page={page}
+              onClose={() => setPicker(null)}
+              onChange={(patch) => void saveMeta(patch)}
+            />
+          )}
+
+          {(page.kind === "semester" || page.kind === "course") && (
+            <p className="mb-1 text-xs font-medium text-muted">{t(page.kind === "semester" ? "semester" : "course")}</p>
+          )}
+          <input
+            value={title}
+            autoFocus={!page.title}
+            readOnly={!!page.locked}
+            placeholder={t("untitled")}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => title !== page.title && saveMeta({ title })}
+            onKeyDown={(e) => {
+              // Entrée ou flèche bas : on passe du titre au contenu, comme dans un document.
+              if (e.key !== "Enter" && e.key !== "ArrowDown") return;
+              e.preventDefault();
+              e.currentTarget.blur();
+              editor.current?.focus();
+            }}
+            className="page-title w-full bg-transparent text-[40px] font-bold leading-[1.2] placeholder:text-faint"
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {tags.map((tag) => (
+              <span key={tag} className="tag tag-gray flex items-center gap-1">
+                <button
+                  title={t("search")}
+                  onClick={() => useStore.setState({ searchOpen: true, searchSeed: `#${tag}` })}
+                  className="hover:underline"
+                >
+                  #{tag}
+                </button>
+                {!page.locked && (
+                  <button
+                    aria-label={`${t("delete")} ${tag}`}
+                    onClick={() => saveTags(tags.filter((x) => x !== tag))}
+                    className="no-print opacity-60 hover:opacity-100"
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+            {!page.locked && (
+              <input
+                value={newTag}
+                onChange={(e) => setNewTag(e.target.value)}
+                onKeyDown={(e) => {
+                  const tag = newTag.trim().replace(/^#/, "");
+                  if (e.key !== "Enter" || !tag) return;
+                  setNewTag("");
+                  if (!tags.includes(tag)) void saveTags([...tags, tag]);
+                }}
+                placeholder={tags.length ? "+" : `+ ${t("addTag")}`}
+                aria-label={t("addTag")}
+                className={`no-print h-6 rounded bg-transparent px-1 text-[13px] placeholder:text-faint hover:bg-hover focus:bg-hover ${
+                  tags.length ? "w-24" : "w-44 opacity-0 focus:opacity-100 group-hover:opacity-100 max-md:opacity-100"
+                }`}
+              />
+            )}
+          </div>
+          {parent?.kind === "database" && <RowProperties page={page} databaseId={parent.id} />}
+        </div>
+  );
 
   return (
     <>
@@ -540,6 +679,37 @@ export function PageView({ id }: { id: string }) {
                                   setColumns(2);
                                 },
                               },
+                              "separator" as const,
+                              {
+                                icon: <Heading size={16} />,
+                                label: t("sheetShowTitle"),
+                                checked: sheetSettings.showTitle,
+                                onClick: () => ydoc && writeSheetSettings(ydoc, { showTitle: !sheetSettings.showTitle }),
+                              },
+                              {
+                                icon: <BookOpen size={16} />,
+                                label: t("sheetCover"),
+                                checked: sheetSettings.cover,
+                                onClick: () => ydoc && writeSheetSettings(ydoc, { cover: !sheetSettings.cover }),
+                              },
+                              {
+                                icon: <Hash size={16} />,
+                                label: `${t("sheetFirstNumber")} : ${sheetSettings.firstNumber}`,
+                                onClick: () =>
+                                  setNumberPicker(
+                                    document.querySelector(`[aria-label="${t("more")}"]`)?.getBoundingClientRect() ??
+                                      new DOMRect(innerWidth - 240, 40, 0, 0),
+                                  ),
+                              },
+                              ...(sheetSettings.margins
+                                ? [
+                                    {
+                                      icon: <RotateCcw size={16} />,
+                                      label: t("sheetMarginsReset"),
+                                      onClick: () => ydoc && writeSheetSettings(ydoc, { margins: null }),
+                                    },
+                                  ]
+                                : []),
                             ]
                           : []),
                       ]),
@@ -664,6 +834,26 @@ export function PageView({ id }: { id: string }) {
           }
         }}
       />
+      {numberPicker && ydoc && (
+        <Popover anchor={numberPicker} onClose={() => setNumberPicker(null)} width={220} align="right">
+          <label className="flex items-center justify-between gap-2 p-1.5">
+            <span>{t("sheetFirstNumber")}</span>
+            <input
+              type="number"
+              min={0}
+              max={9999}
+              autoFocus
+              defaultValue={sheetSettings.firstNumber}
+              onChange={(e) => {
+                const n = parseInt(e.target.value, 10);
+                if (Number.isInteger(n) && n >= 0) writeSheetSettings(ydoc, { firstNumber: Math.min(9999, n) });
+              }}
+              onKeyDown={(e) => e.key === "Enter" && setNumberPicker(null)}
+              className="h-7 w-16 rounded bg-hover px-2 text-right"
+            />
+          </label>
+        </Popover>
+      )}
       {coverPicker && (
         <Popover anchor={coverPicker} onClose={() => setCoverPicker(null)} width={236} align="right">
           <div className="grid grid-cols-5 gap-1.5 p-1.5">
@@ -704,130 +894,23 @@ export function PageView({ id }: { id: string }) {
             sheet && {
               layout: sheet,
               columns,
-              margins: printSettings.margins,
+              margins: sheetSettings.margins ?? printSettings.margins,
               bands: styleBands(textStyle?.config) ?? { header: printSettings.header, footer: printSettings.footer },
-              bandsOnFirstPage: printSettings.bandsOnFirstPage,
+              bandsOnFirstPage: !sheetSettings.cover && printSettings.bandsOnFirstPage,
               ctx: bandContext(),
               fontSize: printSettings.fontSize ?? (page.small_text ? 10 : 11.5),
               onBackgroundClick: () => editor.current?.focusEnd(),
+              getEditor: () => editor.current?.editor() ?? null,
+              setSpacers: setSheetSpacers,
+              firstNumber: sheetSettings.firstNumber,
+              breakBeforeH1: printSettings.breakBeforeH1,
+              onMarginsChange: (margins) => ydoc && writeSheetSettings(ydoc, { margins }),
+              above: sheetSettings.showTitle ? undefined : head,
             }
           }
           overlay={!isDatabase && <InkLayer doc={ydoc} active={drawing} onDone={stopDrawing} />}
         >
-        <div className={`group px-(--page-pad) ${sheet ? "pt-1" : page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
-          {hasIcon && (
-            <button
-              ref={iconRef}
-              aria-label={t("addIcon")}
-              disabled={!!page.locked}
-              onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
-              title={page.locked ? undefined : t("changeIcon")}
-              className={`group/icon relative -ml-1 mb-1 grid size-[72px] place-items-center rounded-md text-[60px] leading-none enabled:hover:bg-hover ${
-                page.cover ? "-mt-9" : ""
-              }`}
-            >
-              {page.icon || <PageIcon page={page} size={60} />}
-              {!page.locked && (
-                <span
-                  aria-hidden
-                  className="no-print pointer-events-none absolute inset-0 grid place-items-center rounded-md bg-bg/55 text-muted opacity-0 transition-opacity group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100"
-                >
-                  <Plus size={30} strokeWidth={1.75} />
-                </span>
-              )}
-            </button>
-          )}
-          {!page.locked && (!hasIcon || !page.cover) && (
-            <div className="no-print -ml-1.5 mb-1 flex h-7 gap-1 text-faint opacity-0 focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
-              {!hasIcon && (
-                <button
-                  onClick={(e) => setPicker(e.currentTarget.getBoundingClientRect())}
-                  className="flex items-center gap-1.5 rounded px-1.5 hover:bg-hover"
-                >
-                  <SmilePlus size={16} />
-                  {t("addIcon")}
-                </button>
-              )}
-              {!page.cover && (
-                <button
-                  onClick={(e) => setCoverPicker(e.currentTarget.getBoundingClientRect())}
-                  className="flex items-center gap-1.5 rounded px-1.5 hover:bg-hover"
-                >
-                  <ImagePlus size={16} />
-                  {t("addCover")}
-                </button>
-              )}
-            </div>
-          )}
-          {picker && (
-            <IconPicker
-              anchor={picker}
-              page={page}
-              onClose={() => setPicker(null)}
-              onChange={(patch) => void saveMeta(patch)}
-            />
-          )}
-
-          {(page.kind === "semester" || page.kind === "course") && (
-            <p className="mb-1 text-xs font-medium text-muted">{t(page.kind === "semester" ? "semester" : "course")}</p>
-          )}
-          <input
-            value={title}
-            autoFocus={!page.title}
-            readOnly={!!page.locked}
-            placeholder={t("untitled")}
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={() => title !== page.title && saveMeta({ title })}
-            onKeyDown={(e) => {
-              // Entrée ou flèche bas : on passe du titre au contenu, comme dans un document.
-              if (e.key !== "Enter" && e.key !== "ArrowDown") return;
-              e.preventDefault();
-              e.currentTarget.blur();
-              editor.current?.focus();
-            }}
-            className="page-title w-full bg-transparent text-[40px] font-bold leading-[1.2] placeholder:text-faint"
-          />
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {tags.map((tag) => (
-              <span key={tag} className="tag tag-gray flex items-center gap-1">
-                <button
-                  title={t("search")}
-                  onClick={() => useStore.setState({ searchOpen: true, searchSeed: `#${tag}` })}
-                  className="hover:underline"
-                >
-                  #{tag}
-                </button>
-                {!page.locked && (
-                  <button
-                    aria-label={`${t("delete")} ${tag}`}
-                    onClick={() => saveTags(tags.filter((x) => x !== tag))}
-                    className="no-print opacity-60 hover:opacity-100"
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            ))}
-            {!page.locked && (
-              <input
-                value={newTag}
-                onChange={(e) => setNewTag(e.target.value)}
-                onKeyDown={(e) => {
-                  const tag = newTag.trim().replace(/^#/, "");
-                  if (e.key !== "Enter" || !tag) return;
-                  setNewTag("");
-                  if (!tags.includes(tag)) void saveTags([...tags, tag]);
-                }}
-                placeholder={tags.length ? "+" : `+ ${t("addTag")}`}
-                aria-label={t("addTag")}
-                className={`no-print h-6 rounded bg-transparent px-1 text-[13px] placeholder:text-faint hover:bg-hover focus:bg-hover ${
-                  tags.length ? "w-24" : "w-44 opacity-0 focus:opacity-100 group-hover:opacity-100 max-md:opacity-100"
-                }`}
-              />
-            )}
-          </div>
-          {parent?.kind === "database" && <RowProperties page={page} databaseId={parent.id} />}
-        </div>
+        {sheet && sheetSettings.showTitle ? <div className="sheet-head">{head}</div> : !sheet && head}
 
         {isDatabase && <DatabaseView page={page} />}
         <div className={isDatabase ? "hidden" : "mt-2"}>

@@ -324,6 +324,22 @@ describe("renderPageHtml", () => {
     expect(html).toContain("<hr>");
   });
 
+  it("découpe les sections (paysage, deux colonnes) et rend les notes en fin de document", () => {
+    const body = renderBlocksHtml(
+      [
+        { id: "a", type: "paragraph", content: [text("Avant"), { type: "footnote", props: { text: "Note <1>" } }] },
+        { id: "s", type: "sectionBreak", props: { orientation: "landscape", columns: 2 } },
+        { id: "b", type: "paragraph", content: [text("Large"), { type: "footnote", props: { text: "Deux" } }] },
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body).toContain('<sup class="fn-ref"><a href="#fn-1" id="fnref-1">1</a></sup>');
+    expect(body).toContain('<section class="nt-section nt-land nt-cols"><p>Large<sup class="fn-ref"><a href="#fn-2"');
+    expect(body).toContain('<li id="fn-1">Note &lt;1&gt; <a href="#fnref-1"');
+    expect(body.indexOf("footnotes")).toBeGreaterThan(body.indexOf("Large"));
+  });
+
   it("ignore les blocs vides", () => {
     const body = renderBlocksHtml(
       [
