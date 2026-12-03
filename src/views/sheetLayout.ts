@@ -235,6 +235,11 @@ export function paginate(blocks: FlowBlock[], specs: PageSpec[]): Pagination {
     // Sauts : à la suite du contenu, sans hauteur.
     if (u.kind) {
       place(u, at);
+      // En haut d'une feuille encore vide (saut de section au tout début) : la suite vient dessous.
+      if (!used) {
+        y = at + u.members[0].height;
+        prevBottom = u.top + u.members[0].height;
+      }
       if (u.kind === "pageBreak") forceBreak = true;
       continue;
     }

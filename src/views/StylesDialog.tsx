@@ -1,4 +1,18 @@
-import { Bold, CaseUpper, Copy, Italic, Plus, Trash2, Underline, X } from "lucide-react";
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  CaseUpper,
+  Copy,
+  Hash,
+  Italic,
+  MoreHorizontal,
+  Plus,
+  Trash2,
+  Underline,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   createStyle,
@@ -7,18 +21,20 @@ import {
   PAPER_PATTERNS,
   PREVIEW_SELECTORS,
   setDefaultStyle,
-  STYLE_ELEMENTS,
   STYLE_FONTS,
   STYLE_PRESETS,
   styleCss,
+  TEXT_ALIGNS,
   updateStyle,
   type ElementStyle,
   type NumberFormat,
   type PaperPattern,
   type StyleConfig,
   type StyleElement,
+  type TextAlign,
   type TextStyle,
 } from "../data/styles";
+import { FONT_LABEL } from "../editor/textStyles";
 import { useT, type Key } from "../i18n";
 import { useStore } from "../store";
 import { IconButton } from "./common";
@@ -32,22 +48,8 @@ const ELEMENT_LABEL: Record<StyleElement, Key> = {
   body: "elBody",
   quote: "elQuote",
   toc: "elToc",
-};
-
-const FONT_LABEL: Record<string, Key> = {
-  sans: "sfSans",
-  serif: "sfSerif",
-  mono: "sfMono",
-  rounded: "sfRounded",
-  humanist: "sfHumanist",
-  geometric: "sfGeometric",
-  oldstyle: "sfOldstyle",
-  slab: "sfSlab",
-  handwritten: "sfHandwritten",
-  comic: "sfComic",
-  impact: "sfImpact",
-  helvetica: "sfHelvetica",
-  verdana: "sfVerdana",
+  caption: "elCaption",
+  band: "elBand",
 };
 
 const NUMBER_LABEL: Record<NumberFormat, string> = {
@@ -64,6 +66,7 @@ const PAPER_LABEL: Record<PaperPattern, Key> = {
   dots: "paperDots",
 };
 const SIDE_LABEL = { left: "alignLeft", center: "alignCenter", right: "alignRight" } as const;
+const ALIGN_ICON = { left: AlignLeft, center: AlignCenter, right: AlignRight } as const;
 
 const PRESET_LABEL: Record<keyof typeof STYLE_PRESETS, Key> = {
   colorful: "presetColorful",
@@ -74,7 +77,14 @@ const PRESET_LABEL: Record<keyof typeof STYLE_PRESETS, Key> = {
 
 const refresh = () => useStore.getState().refreshPages();
 
-/** Couleur facultative : pastille cliquable + bouton pour l'effacer. */
+/**
+ * Colonnes communes à toutes les lignes de réglages (et à leur en-tête) : partie du texte, couleur,
+ * fond, police, taille, mise en forme, options propres à la partie. Toujours les mêmes largeurs,
+ * pour que les réglages restent alignés d'une ligne et d'une section à l'autre.
+ */
+const ROW = "grid grid-cols-[7.5rem_2.75rem_2.75rem_minmax(7rem,1fr)_4.25rem_7.5rem_5.75rem] items-center gap-x-2";
+
+/** Couleur facultative : pastille cliquable, petite croix pour l'effacer (sans changer la largeur). */
 function ColorField({
   label,
   value,
@@ -86,7 +96,7 @@ function ColorField({
 }) {
   const t = useT();
   return (
-    <span className="flex items-center gap-0.5">
+    <span className="relative size-7 justify-self-center">
       <label
         title={label}
         className={`relative grid size-7 cursor-pointer place-items-center overflow-hidden rounded-md shadow-[inset_0_0_0_1px_var(--color-line)] ${
@@ -107,9 +117,9 @@ function ColorField({
           title={t("clearValue")}
           aria-label={`${label} : ${t("clearValue")}`}
           onClick={() => onChange(null)}
-          className="grid size-5 place-items-center rounded text-faint hover:bg-hover hover:text-ink"
+          className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-bg text-faint shadow-[0_0_0_1px_var(--color-line)] hover:text-ink"
         >
-          <X size={12} />
+          <X size={10} />
         </button>
       )}
     </span>
@@ -140,6 +150,29 @@ function Toggle({
   );
 }
 
+/** Case vide d'une colonne qui ne s'applique pas à cette partie du texte. */
+const NotApplicable = () => <span aria-hidden className="text-center text-faint">–</span>;
+
+/** En-tête des colonnes d'une section de réglages. */
+function RowHeader() {
+  const t = useT();
+  return (
+    <div className={`${ROW} pb-1 text-[11px] text-faint`}>
+      <span />
+      <span className="truncate text-center">{t("stColorShort")}</span>
+      <span className="truncate text-center">{t("stBackgroundShort")}</span>
+      <span>{t("stFont")}</span>
+      <span>{t("stSize")}</span>
+      <span>{t("stFormat")}</span>
+      <span>{t("stOptions")}</span>
+    </div>
+  );
+}
+
+/** Pour le sommaire, soulignement, pointillés et numéros sont présents tant qu'on ne les retire pas. */
+const onByDefault = (el: StyleElement, key: keyof ElementStyle) =>
+  el === "toc" && (key === "underline" || key === "leaders" || key === "pages");
+
 function ElementRow({
   el,
   value,
@@ -153,25 +186,31 @@ function ElementRow({
   const set = (patch: Partial<ElementStyle>) => {
     const next: ElementStyle = { ...value, ...patch };
     for (const k of Object.keys(next) as (keyof ElementStyle)[])
-      if (next[k] === null || next[k] === undefined || next[k] === false) delete next[k];
+      if (next[k] === null || next[k] === undefined || (next[k] === false && !onByDefault(el, k))) delete next[k];
     onChange(next);
   };
-  const heading = el !== "body";
+  /** Bascule d'une option : celles présentes par défaut s'enregistrent seulement quand on les retire. */
+  const flip = (key: "bold" | "italic" | "underline" | "uppercase" | "leaders" | "pages") =>
+    onByDefault(el, key) ? set({ [key]: value[key] === false ? undefined : false }) : set({ [key]: !value[key] });
+  const isOn = (key: "underline" | "leaders" | "pages") => (onByDefault(el, key) ? value[key] !== false : !!value[key]);
+  const background = el !== "body" && el !== "band";
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 shadow-[inset_0_-1px_0_var(--color-line)]">
-      <span className="w-28 shrink-0 font-medium">{t(ELEMENT_LABEL[el])}</span>
+    <div className={`${ROW} py-1.5 shadow-[inset_0_-1px_0_var(--color-line)]`}>
+      <span className="truncate font-medium" title={t(ELEMENT_LABEL[el])}>
+        {t(ELEMENT_LABEL[el])}
+      </span>
       <ColorField label={t("stColor")} value={value.color} onChange={(color) => set({ color })} />
-      {heading ? (
+      {background ? (
         <ColorField label={t("stBackground")} value={value.background} onChange={(background) => set({ background })} />
       ) : (
-        <span className="w-[50px]" />
+        <NotApplicable />
       )}
       <select
         aria-label={t("stFont")}
         title={t("stFont")}
         value={value.font ?? ""}
         onChange={(e) => set({ font: e.target.value || null })}
-        className="h-7 w-40 rounded-md bg-hover px-1.5"
+        className="h-7 min-w-0 rounded-md bg-hover px-1.5"
       >
         <option value="">{t("sfInherit")}</option>
         {Object.keys(STYLE_FONTS).map((f) => (
@@ -186,25 +225,53 @@ function ElementRow({
         max={96}
         aria-label={t("stSize")}
         title={t("stSize")}
-        placeholder={t("stSize")}
+        placeholder="auto"
         value={value.size ?? ""}
         onChange={(e) => set({ size: e.target.value ? Number(e.target.value) : null })}
-        className="h-7 w-16 rounded-md bg-hover px-1.5 tabular-nums placeholder:text-faint"
+        className="h-7 min-w-0 rounded-md bg-hover px-1.5 tabular-nums placeholder:text-faint"
       />
       <span className="flex gap-0.5">
-        <Toggle label={t("stBold")} on={value.bold} onClick={() => set({ bold: !value.bold })}>
+        <Toggle label={t("stBold")} on={value.bold} onClick={() => flip("bold")}>
           <Bold size={14} />
         </Toggle>
-        <Toggle label={t("stItalic")} on={value.italic} onClick={() => set({ italic: !value.italic })}>
+        <Toggle label={t("stItalic")} on={value.italic} onClick={() => flip("italic")}>
           <Italic size={14} />
         </Toggle>
-        <Toggle label={t("stUnderline")} on={value.underline} onClick={() => set({ underline: !value.underline })}>
+        <Toggle label={t("stUnderline")} on={isOn("underline")} onClick={() => flip("underline")}>
           <Underline size={14} />
         </Toggle>
-        <Toggle label={t("stUppercase")} on={value.uppercase} onClick={() => set({ uppercase: !value.uppercase })}>
+        <Toggle label={t("stUppercase")} on={value.uppercase} onClick={() => flip("uppercase")}>
           <CaseUpper size={14} />
         </Toggle>
       </span>
+      {el === "caption" ? (
+        <span className="flex gap-0.5" role="group" aria-label={t("stAlign")}>
+          {TEXT_ALIGNS.map((a: TextAlign) => {
+            const Icon = ALIGN_ICON[a];
+            return (
+              <Toggle
+                key={a}
+                label={t(SIDE_LABEL[a])}
+                on={(value.align ?? "left") === a}
+                onClick={() => set({ align: a === "left" ? null : a })}
+              >
+                <Icon size={14} />
+              </Toggle>
+            );
+          })}
+        </span>
+      ) : el === "toc" ? (
+        <span className="flex gap-0.5">
+          <Toggle label={t("stTocLeaders")} on={isOn("leaders")} onClick={() => flip("leaders")}>
+            <MoreHorizontal size={14} />
+          </Toggle>
+          <Toggle label={t("stTocPages")} on={isOn("pages")} onClick={() => flip("pages")}>
+            <Hash size={14} />
+          </Toggle>
+        </span>
+      ) : (
+        <span />
+      )}
     </div>
   );
 }
@@ -212,33 +279,42 @@ function ElementRow({
 function Preview({ config }: { config: StyleConfig }) {
   const t = useT();
   const css = styleCss(config, ".style-preview", PREVIEW_SELECTORS);
+  const tocEntry = (level: 1 | 2, label: string, page: number) => (
+    <span data-level={level} style={{ paddingLeft: (level - 1) * 20 }}>
+      <span className="toc-text">{label}</span>
+      <span className="toc-leader" />
+      <span className="toc-page">{page}</span>
+    </span>
+  );
   return (
-    <div className="style-preview rounded-lg bg-bg p-4 shadow-[inset_0_0_0_1px_var(--color-line)]">
+    <div className="style-preview rounded-lg bg-bg shadow-[inset_0_0_0_1px_var(--color-line)]">
       <style>{css}</style>
       <div className="sp-body leading-normal">
-        <p className="sp-title text-[28px] font-bold leading-tight">{t("previewTitle")}</p>
-        <p
-          className="sp-h1 mt-3 text-[1.875em] font-semibold leading-tight"
-          style={{ "--level": "1.875em" } as React.CSSProperties}
-        >
-          {t("elH1")}
-        </p>
-        <p className="mt-1">{t("previewBody")}</p>
-        <p className="sp-h2 mt-3 text-[1.5em] font-semibold leading-tight">{t("elH2")}</p>
-        <p className="mt-1">{t("previewBody2")}</p>
-        <p className="sp-h3 mt-3 text-[1.25em] font-semibold leading-tight">{t("elH3")}</p>
-        <p className="sp-quote mt-2 border-l-[3px] border-current pl-3">{t("previewQuote")}</p>
-        <div className="mt-3 flex items-end gap-3">
-          <div className="h-12 w-20 shrink-0 rounded bg-[linear-gradient(135deg,#bfdbfe,#c4b5fd)]" />
-          <p className="sp-caption text-[0.875em] text-muted">{t("previewCaption")}</p>
+        <div className="sp-band flex justify-between px-4 pt-2 text-[8.5pt] leading-none text-faint">
+          <span>{t("previewTitle")}</span>
+          <span>1</span>
         </div>
-        <div className="sp-toc mt-3 flex flex-col text-[0.9em] text-muted">
-          <span data-level="1" className="underline decoration-line underline-offset-4">
+        <div className="p-4 pt-3">
+          <p className="sp-title text-[28px] font-bold leading-tight">{t("previewTitle")}</p>
+          <div className="sp-toc mt-2 flex flex-col text-[0.9em] text-muted">
+            {tocEntry(1, t("elH1"), 1)}
+            {tocEntry(2, t("elH2"), 2)}
+          </div>
+          <p
+            className="sp-h1 mt-3 text-[1.875em] font-semibold leading-tight"
+            style={{ "--level": "1.875em" } as React.CSSProperties}
+          >
             {t("elH1")}
-          </span>
-          <span data-level="2" className="pl-5 underline decoration-line underline-offset-4">
-            {t("elH2")}
-          </span>
+          </p>
+          <p className="mt-1">{t("previewBody")}</p>
+          <p className="sp-h2 mt-3 text-[1.5em] font-semibold leading-tight">{t("elH2")}</p>
+          <p className="mt-1">{t("previewBody2")}</p>
+          <p className="sp-h3 mt-3 text-[1.25em] font-semibold leading-tight">{t("elH3")}</p>
+          <p className="sp-quote mt-2 border-l-[3px] border-current pl-3">{t("previewQuote")}</p>
+          <div className="mt-3 flex flex-col">
+            <div className="h-12 w-24 self-center rounded bg-[linear-gradient(135deg,#bfdbfe,#c4b5fd)]" />
+            <p className="sp-caption mt-1 text-[0.875em] text-muted">{t("previewCaption")}</p>
+          </div>
         </div>
       </div>
     </div>
@@ -247,16 +323,24 @@ function Preview({ config }: { config: StyleConfig }) {
 
 const SELECT = "h-7 rounded-md bg-hover px-1.5";
 
-/** Réglages du style hors des parties du texte : numérotation, fond, légendes, en-tête et pied de page. */
-function StyleExtras({ config, onChange }: { config: StyleConfig; onChange: (next: StyleConfig) => void }) {
+/** Titre d'une section de réglages. */
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return <p className="mb-1 mt-6 text-xs font-semibold uppercase tracking-wide text-muted first:mt-0">{children}</p>;
+}
+
+/** Réglages d'un style, par sections : texte, sommaire, légendes, en-tête et pied de page, page. */
+function StyleSettings({ config, onChange }: { config: StyleConfig; onChange: (next: StyleConfig) => void }) {
   const t = useT();
   const numbering = config.numbering ?? {};
-  const set = <K extends "numbering" | "paper" | "figures" | "header" | "footer">(key: K, value: StyleConfig[K] | null) => {
+  const set = <K extends keyof StyleConfig>(key: K, value: StyleConfig[K] | null) => {
     const next = { ...config };
-    if (value === null) delete next[key];
+    if (value === null || (typeof value === "object" && Object.keys(value).length === 0)) delete next[key];
     else next[key] = value;
     onChange(next);
   };
+  const row = (el: StyleElement) => (
+    <ElementRow key={el} el={el} value={config[el] ?? {}} onChange={(next) => set(el, next)} />
+  );
   const setNumbering = (patch: Partial<typeof numbering>) => {
     const next = { ...numbering, ...patch };
     for (const k of Object.keys(next) as (keyof typeof next)[]) if (!next[k]) delete next[k];
@@ -271,7 +355,8 @@ function StyleExtras({ config, onChange }: { config: StyleConfig; onChange: (nex
   const band = (key: "header" | "footer") => {
     const value = config[key] ?? { left: "", center: "", right: "" };
     return (
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-[7.5rem_1fr_1fr_1fr] items-center gap-x-2">
+        <span className="text-muted">{t(key === "header" ? "printHeader" : "printFooter")}</span>
         {(["left", "center", "right"] as const).map((side) => (
           <input
             key={side}
@@ -290,41 +375,85 @@ function StyleExtras({ config, onChange }: { config: StyleConfig; onChange: (nex
     );
   };
   return (
-    <div className="mt-5 flex flex-col gap-4">
-      <section>
-        <p className="mb-1.5 text-xs font-medium text-muted">{t("stNumbering")}</p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {(["h1", "h2", "h3"] as const).map((level) => (
-            <label key={level} className="flex items-center gap-1.5">
-              {t(ELEMENT_LABEL[level])}
-              <select
-                value={numbering[level] ?? ""}
-                onChange={(e) => setNumbering({ [level]: (e.target.value || undefined) as NumberFormat | undefined })}
-                className={SELECT}
-              >
-                <option value="">{t("numNone")}</option>
-                {NUMBER_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {NUMBER_LABEL[f]}
-                  </option>
-                ))}
-              </select>
+    <div className="overflow-x-auto">
+      <div className="min-w-[620px]">
+        <SectionTitle>{t("stText")}</SectionTitle>
+        <RowHeader />
+        {(["title", "h1", "h2", "h3", "body", "quote"] as const).map(row)}
+        <div className={`${ROW} mt-2`}>
+          <span className="text-muted">{t("stNumbering")}</span>
+          <div className="col-span-6 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {(["h1", "h2", "h3"] as const).map((level) => (
+              <label key={level} className="flex items-center gap-1.5">
+                {t(ELEMENT_LABEL[level])}
+                <select
+                  value={numbering[level] ?? ""}
+                  onChange={(e) => setNumbering({ [level]: (e.target.value || undefined) as NumberFormat | undefined })}
+                  className={SELECT}
+                >
+                  <option value="">{t("numNone")}</option>
+                  {NUMBER_FORMATS.map((f) => (
+                    <option key={f} value={f}>
+                      {NUMBER_LABEL[f]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={!!numbering.nested}
+                onChange={(e) => setNumbering({ nested: e.target.checked })}
+                className="size-4 accent-(--color-accent)"
+              />
+              {t("numNested")}
             </label>
-          ))}
-          <label className="flex items-center gap-2">
+          </div>
+        </div>
+
+        <SectionTitle>{t("elToc")}</SectionTitle>
+        <RowHeader />
+        {row("toc")}
+        <p className="mt-1 text-xs text-faint">{t("stTocHelp")}</p>
+
+        <SectionTitle>{t("stFigures")}</SectionTitle>
+        <RowHeader />
+        {row("caption")}
+        <div className={`${ROW} mt-2`}>
+          <span className="text-muted">{t("figNumbered")}</span>
+          <div className="col-span-6 flex flex-wrap items-center gap-3">
             <input
               type="checkbox"
-              checked={!!numbering.nested}
-              onChange={(e) => setNumbering({ nested: e.target.checked })}
+              aria-label={t("figNumbered")}
+              checked={!!config.figures}
+              onChange={(e) => set("figures", e.target.checked ? { label: t("figDefault") } : null)}
               className="size-4 accent-(--color-accent)"
             />
-            {t("numNested")}
-          </label>
+            {config.figures && (
+              <label className="flex items-center gap-1.5 text-muted">
+                {t("figLabel")}
+                <input
+                  value={config.figures.label}
+                  maxLength={40}
+                  onChange={(e) => set("figures", { label: e.target.value })}
+                  className="h-7 w-32 rounded-md bg-hover px-2 text-ink"
+                />
+              </label>
+            )}
+          </div>
         </div>
-      </section>
 
-      <section>
-        <p className="mb-1.5 text-xs font-medium text-muted">{t("stPaper")}</p>
+        <SectionTitle>{t("stBands")}</SectionTitle>
+        <RowHeader />
+        {row("band")}
+        <div className="mt-2 flex flex-col gap-1.5">
+          {band("header")}
+          {band("footer")}
+        </div>
+        <p className="mt-1 text-xs text-faint">{t("stBandsHelp")}</p>
+
+        <SectionTitle>{t("stPaper")}</SectionTitle>
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={t("stPaper")}
@@ -344,42 +473,7 @@ function StyleExtras({ config, onChange }: { config: StyleConfig; onChange: (nex
             <ColorField label={t("paperColor")} value={paper.color} onChange={(color) => setPaper({ color: color ?? undefined })} />
           </span>
         </div>
-      </section>
-
-      <section>
-        <p className="mb-1.5 text-xs font-medium text-muted">{t("stFigures")}</p>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={!!config.figures}
-              onChange={(e) => set("figures", e.target.checked ? { label: t("figDefault") } : null)}
-              className="size-4 accent-(--color-accent)"
-            />
-            {t("figNumbered")}
-          </label>
-          {config.figures && (
-            <label className="flex items-center gap-1.5 text-muted">
-              {t("figLabel")}
-              <input
-                value={config.figures.label}
-                maxLength={40}
-                onChange={(e) => set("figures", { label: e.target.value })}
-                className="h-7 w-32 rounded-md bg-hover px-2 text-ink"
-              />
-            </label>
-          )}
-        </div>
-      </section>
-
-      <section>
-        <p className="mb-1.5 text-xs font-medium text-muted">{t("stBands")}</p>
-        <div className="flex flex-col gap-1.5">
-          {band("header")}
-          {band("footer")}
-        </div>
-        <p className="mt-1 text-xs text-faint">{t("stBandsHelp")}</p>
-      </section>
+      </div>
     </div>
   );
 }
@@ -445,7 +539,7 @@ export function StylesDialog() {
       label={t("textStyles")}
       onClose={close}
       position="center"
-      className="flex h-[min(720px,90vh)] w-[min(980px,100%)] flex-col"
+      className="flex h-[min(800px,92vh)] w-[min(1240px,100%)] flex-col"
     >
       <div className="flex h-12 shrink-0 items-center gap-2 px-4 shadow-[inset_0_-1px_0_var(--color-line)]">
         <p className="flex-1 text-base font-semibold">{t("textStyles")}</p>
@@ -521,26 +615,15 @@ export function StylesDialog() {
             </label>
             <p className="mt-1 text-xs text-faint">{t("styleHelp")}</p>
 
-            <div className="mt-4">
-              {STYLE_ELEMENTS.map((el) => (
-                <ElementRow
-                  key={el}
-                  el={el}
-                  value={draft.config[el] ?? {}}
-                  onChange={(next) => {
-                    const config = { ...draft.config };
-                    if (Object.keys(next).length) config[el] = next;
-                    else delete config[el];
-                    edit({ config });
-                  }}
-                />
-              ))}
+            <div className="mt-5 flex gap-6 max-lg:flex-col">
+              <div className="min-w-0 flex-1">
+                <StyleSettings config={draft.config} onChange={(config) => edit({ config })} />
+              </div>
+              <aside className="shrink-0 lg:sticky lg:top-0 lg:w-72 lg:self-start">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{t("stylePreview")}</p>
+                <Preview config={draft.config} />
+              </aside>
             </div>
-
-            <StyleExtras config={draft.config} onChange={(config) => edit({ config })} />
-
-            <p className="mb-2 mt-5 text-xs font-medium text-muted">{t("stylePreview")}</p>
-            <Preview config={draft.config} />
           </div>
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-center text-muted">

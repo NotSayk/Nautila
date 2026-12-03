@@ -4,10 +4,10 @@
  * dans la page affichée ; l'export les reprend pour le PDF.
  */
 import { createExtension, createPageBreakBlockSpec } from "@blocknote/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useT } from "../i18n";
 
 export const PageBreak = createPageBreakBlockSpec;
@@ -99,8 +99,24 @@ export const Footnote = createReactInlineContentSpec(
       const t = useT();
       const text = inlineContent.props.text;
       const [editing, setEditing] = useState(text === "" && editor.isEditable);
+      const ref = useRef<HTMLSpanElement>(null);
+      /** Fin de la saisie au clavier : le curseur revient dans le texte, juste après l'appel de note. */
+      const backToText = () => {
+        const view = editor.prosemirrorView;
+        const el = ref.current;
+        if (!view || !el?.isConnected) return;
+        try {
+          const before = view.posAtDOM(el, 0);
+          const node = view.state.doc.nodeAt(before);
+          const after = node?.type.name === "footnote" ? before + node.nodeSize : before + 1;
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(after, view.state.doc.content.size))));
+        } catch {
+          /* position introuvable : le curseur reste où il était */
+        }
+        view.focus();
+      };
       return (
-        <span className="footnote-ref" contentEditable={false} title={text || t("footnoteEmpty")} data-footnote={text}>
+        <span ref={ref} className="footnote-ref" contentEditable={false} title={text || t("footnoteEmpty")} data-footnote={text}>
           <button
             type="button"
             className="footnote-number"
@@ -120,6 +136,7 @@ export const Footnote = createReactInlineContentSpec(
                 if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
                   e.preventDefault();
                   e.currentTarget.blur();
+                  backToText();
                 }
               }}
             />
@@ -206,8 +223,6 @@ export function naturalOffset(actual: number, spacers: { top: number; height: nu
   return n;
 }
 
-const applied = new WeakMap<EditorView, string>();
-
 /**
  * Pose les espaces demandés (et retire les autres). Sans changement, rien n'est envoyé à l'éditeur :
  * la mise en page des feuilles se stabilise.
@@ -226,13 +241,16 @@ export function setTextSpacers(view: EditorView, wanted: TextSpacer[]) {
     found.push({ pos, height: Math.max(0, Math.round(s.height)) });
   }
   found.sort((a, b) => a.pos - b.pos);
-  const signature = JSON.stringify(found);
-  if (applied.get(view) === signature) return;
-  applied.set(view, signature);
+  // Comparaison avec les espaces réellement posés (une modification du texte peut en avoir retiré).
+  const current = (spacerKey.getState(view.state)?.find() ?? []).map((d) => ({
+    pos: d.from,
+    height: (d.spec as { height?: number }).height,
+  }));
+  if (JSON.stringify(current) === JSON.stringify(found)) return;
   const set = DecorationSet.create(
     view.state.doc,
     found.map(({ pos, height }) =>
-      Decoration.widget(pos, spacerElement(height), { side: -1, key: `sp-${pos}-${height}`, ignoreSelection: true }),
+      Decoration.widget(pos, spacerElement(height), { side: -1, key: `sp-${pos}-${height}`, ignoreSelection: true, height }),
     ),
   );
   view.dispatch(view.state.tr.setMeta(spacerKey, set).setMeta("addToHistory", false));

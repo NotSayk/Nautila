@@ -2,7 +2,7 @@ import { db } from "../db";
 import { cleanBand, cssString, type Band } from "../export/printSettings";
 
 /** Parties du texte qu'un style peut mettre en forme. */
-export const STYLE_ELEMENTS = ["title", "h1", "h2", "h3", "body", "quote", "toc"] as const;
+export const STYLE_ELEMENTS = ["title", "h1", "h2", "h3", "body", "quote", "toc", "caption", "band"] as const;
 export type StyleElement = (typeof STYLE_ELEMENTS)[number];
 
 export type ElementStyle = {
@@ -18,7 +18,15 @@ export type ElementStyle = {
   italic?: boolean;
   underline?: boolean;
   uppercase?: boolean;
+  /** Alignement (légendes des images). */
+  align?: TextAlign | null;
+  /** Sommaire : pointillés jusqu'au numéro de page (feuilles A4 et PDF). Oui par défaut. */
+  leaders?: boolean;
+  /** Sommaire : numéros de page (feuilles A4 et PDF). Oui par défaut. */
+  pages?: boolean;
 };
+export const TEXT_ALIGNS = ["left", "center", "right"] as const;
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
 /** Numérotation d'un niveau de titre (valeurs de list-style-type). */
 export const NUMBER_FORMATS = ["decimal", "upper-roman", "lower-roman", "upper-alpha", "lower-alpha"] as const;
 export type NumberFormat = (typeof NUMBER_FORMATS)[number];
@@ -74,6 +82,15 @@ export const STYLE_FONTS: Record<string, string> = {
   verdana: 'Verdana, "DejaVu Sans", Geneva, Tahoma, sans-serif',
 };
 
+/** Police choisie sur un morceau de texte : une clé de STYLE_FONTS, sinon rien. */
+export const cleanFont = (value: unknown) =>
+  typeof value === "string" && Object.prototype.hasOwnProperty.call(STYLE_FONTS, value) ? value : null;
+/** Taille choisie sur un morceau de texte, en points (6 à 96, au demi-point). */
+export const cleanFontSize = (value: unknown) => {
+  const n = Number(value);
+  return value !== "" && Number.isFinite(n) && n >= 6 && n <= 96 ? Math.round(n * 2) / 2 : null;
+};
+
 /** Modèles de départ proposés à la création d'un style. */
 export const STYLE_PRESETS: Record<"colorful" | "elegant" | "notebook" | "blank", StyleConfig> = {
   colorful: {
@@ -119,6 +136,8 @@ export function cleanConfig(raw: unknown): StyleConfig {
       clean.size = Math.min(96, Math.max(8, Math.round(s.size)));
     for (const flag of ["bold", "italic", "underline", "uppercase"] as const)
       if (typeof s[flag] === "boolean") clean[flag] = s[flag] as boolean;
+    if (el === "caption" && TEXT_ALIGNS.includes(s.align as TextAlign)) clean.align = s.align as TextAlign;
+    if (el === "toc") for (const flag of ["leaders", "pages"] as const) if (s[flag] === false) clean[flag] = false;
     if (Object.keys(clean).length > 0) out[el] = clean;
   }
   const r = raw as Record<string, unknown>;
@@ -176,6 +195,9 @@ export type StyleTargets = {
   captions: string[];
 };
 
+/** Texte d'une entrée du sommaire (le soulignement s'y applique, pas aux pointillés ni au numéro). */
+const tocText = (entries: string[]) => entries.map((x) => `${x} .toc-text`);
+
 /** Titre de niveau `n` dans BlockNote (le niveau 1 n'a pas d'attribut data-level). */
 const bnHeading = (n: 1 | 2 | 3) =>
   n === 1
@@ -195,6 +217,8 @@ export const EDITOR_SELECTORS: StyleTargets = {
     body: [".bn-editor"],
     quote: ['.bn-editor .bn-block-content[data-content-type="quote"] blockquote'],
     toc: [".bn-editor .toc button"],
+    caption: ['.bn-editor [data-content-type="image"] .bn-file-caption'],
+    band: [".sheet-band"],
   },
   root: [".bn-editor"],
   // Feuilles A4 : le fond va sur chaque feuille, pas sur la zone qui les entoure.
@@ -218,12 +242,14 @@ export const PREVIEW_SELECTORS: StyleTargets = {
     h3: [".sp-h3"],
     body: [".sp-body"],
     quote: [".sp-quote"],
-    toc: [".sp-toc span"],
+    toc: [".sp-toc > span"],
+    caption: [".sp-caption"],
+    band: [".sp-band"],
   },
   root: [".sp-body"],
   paper: [""],
   paperClear: [],
-  tocEntries: [".sp-toc span"],
+  tocEntries: [".sp-toc > span"],
   headings: { h1: [".sp-h1"], h2: [".sp-h2"], h3: [".sp-h3"] },
   captions: [".sp-caption"],
 };
@@ -238,6 +264,9 @@ export const EXPORT_SELECTORS: StyleTargets = {
     body: [".page"],
     quote: [".page blockquote"],
     toc: [".page .toc a"],
+    caption: [".page figure.image figcaption"],
+    // Dans le PDF, l'en-tête et le pied sont dans les marges de la page : voir bandCss.
+    band: [],
   },
   root: [".page"],
   paper: [".page"],
@@ -308,6 +337,7 @@ export function styleCss(
   const sel = (list: string[]) =>
     list.map((x) => (!x ? scope : x.startsWith(":") ? `${scope}${x}` : `${scope} ${x}`)).join(", ");
   const rule = (list: string[], decl: string[]) =>
+    list.length > 0 &&
     rules.push(`${sel(list)} { ${decl.map((d) => (important ? `${d} !important` : d)).join("; ")}; }`);
   for (const el of STYLE_ELEMENTS) {
     const s = clean[el];
@@ -324,11 +354,25 @@ export function styleCss(
     if (s.size) decl.push(...(isHeading(el) ? [`--level: ${s.size}px`] : []), `font-size: ${s.size}px`);
     if (s.bold !== undefined) decl.push(`font-weight: ${s.bold ? 700 : 400}`);
     if (s.italic !== undefined) decl.push(`font-style: ${s.italic ? "italic" : "normal"}`);
-    if (s.underline)
-      decl.push("text-decoration: underline", "text-underline-offset: 0.18em", "text-decoration-thickness: 0.08em");
+    const underline = [
+      "text-decoration: underline",
+      "text-underline-offset: 0.18em",
+      "text-decoration-thickness: 0.08em",
+    ];
+    if (s.underline && el !== "toc") decl.push(...underline);
     if (s.uppercase) decl.push("text-transform: uppercase", "letter-spacing: 0.03em");
-    if (decl.length === 0) continue;
+    if (s.align) decl.push(`text-align: ${s.align}`);
     rule(targets.elements[el], decl);
+    if (el === "toc") {
+      // Soulignement du seul texte de l'entrée ; pointillés et numéros de page sur demande.
+      if (s.underline !== undefined) rule(tocText(targets.elements.toc), s.underline ? underline : ["text-decoration: none"]);
+      if (s.leaders === false) rule(targets.elements.toc.map((x) => `${x} .toc-leader`), ["visibility: hidden"]);
+      if (s.pages === false)
+        rule(
+          targets.elements.toc.flatMap((x) => [`${x} .toc-leader`, `${x} .toc-page`]),
+          ["display: none"],
+        );
+    }
   }
 
   // Compteurs des titres et des figures : remis à zéro au début du texte.
@@ -375,6 +419,24 @@ export function styleCss(
     if (targets.paperClear.length) rule(targets.paperClear, ["background: transparent"]);
   }
   return rules.join("\n");
+}
+
+/**
+ * Typographie de l'en-tête et du pied de page dans le PDF (zones de marge de @page, qu'aucun
+ * sélecteur n'atteint) : déclarations ajoutées à celles de printCss.
+ */
+export function bandCss(config: StyleConfig | undefined): string {
+  const s = cleanConfig(config ?? {}).band;
+  if (!s) return "";
+  const decl: string[] = [];
+  if (s.font) decl.push(`font-family: ${STYLE_FONTS[s.font]}`);
+  if (s.size) decl.push(`font-size: ${s.size}px`);
+  if (s.color) decl.push(`color: ${s.color}`);
+  if (s.bold !== undefined) decl.push(`font-weight: ${s.bold ? 700 : 400}`);
+  if (s.italic !== undefined) decl.push(`font-style: ${s.italic ? "italic" : "normal"}`);
+  if (s.underline) decl.push("text-decoration: underline");
+  if (s.uppercase) decl.push("text-transform: uppercase", "letter-spacing: 0.03em");
+  return decl.map((d) => `${d};`).join(" ");
 }
 
 /** Classe CSS sûre pour un style. */

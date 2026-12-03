@@ -5,6 +5,7 @@ import {
   createImageBlockConfig,
   defaultBlockSpecs,
   defaultInlineContentSpecs,
+  defaultStyleSpecs,
   imageParse,
   imageRender,
   imageToExternalHTML,
@@ -23,6 +24,7 @@ import { DatabaseView } from "../views/database/DatabaseView";
 import { Bibliography, Cite, SyncedBlock } from "./extras";
 import { AudioNote, PdfBlock, Sketch } from "./media";
 import { Footnote, PageBreak, SectionBreak } from "./pageFlow";
+import { FontSizeStyle, FontStyle } from "./textStyles";
 
 function renderLatex(latex: string, displayMode: boolean) {
   return katex.renderToString(latex, { displayMode, throwOnError: false });
@@ -289,6 +291,7 @@ const TableOfContents = createReactBlockSpec(
             <button
               key={h.id}
               data-level={h.level}
+              data-heading={h.id}
               style={{ paddingLeft: 6 + (h.level - top) * 20 }}
               onClick={() =>
                 document
@@ -296,7 +299,10 @@ const TableOfContents = createReactBlockSpec(
                   ?.scrollIntoView({ behavior: "smooth", block: "start" })
               }
             >
-              {h.text}
+              <span className="toc-text">{h.text}</span>
+              {/* Pointillés et numéro de page : affichés sur les feuilles A4 (numéro fourni par Sheet). */}
+              <span className="toc-leader" aria-hidden />
+              <span className="toc-page" />
             </button>
           ))}
         </nav>
@@ -346,6 +352,11 @@ export const schema = withMultiColumn(
       syncedBlock: SyncedBlock(),
       pageBreak: PageBreak(),
       sectionBreak: SectionBreak(),
+    },
+    styleSpecs: {
+      ...defaultStyleSpecs,
+      font: FontStyle,
+      fontSize: FontSizeStyle,
     },
     inlineContentSpecs: {
       ...defaultInlineContentSpecs,

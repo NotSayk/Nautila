@@ -16,6 +16,8 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
   (menu « … ») légende toutes les images, numérotées « Figure 1 : … » par le style.
 - Dessin par-dessus le texte (crayon en haut de la page) : stylo, surligneur, flèches, gomme. Chaque trait
   suit le bloc près duquel il a été tracé ; il est synchronisé et repris dans l'export HTML et PDF.
+- Police et taille d'un morceau de texte choisies dans la barre de mise en forme (menus « Police » et
+  « Taille », à côté du type de bloc), reprises dans l'export.
 - Blocs synchronisés, citations BibTeX et bibliographie, équations numérotées.
 
 **Pages**
@@ -37,14 +39,18 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
   - barre d'outils : « Page 3 / 7 », Pg préc. / Pg suiv. pour changer de feuille, Ctrl+G pour aller à une
     page, zoom (Ctrl +, Ctrl −, ajusté à la largeur, page entière), règles pour tirer les marges ;
   - actions sur une feuille : insérer une feuille vierge, dupliquer, sélectionner le contenu, supprimer
-    (Ctrl+Z ou « Annuler » pour revenir) ; panneau des miniatures pour réordonner les feuilles en les
+    (Ctrl+Z ou « Annuler » pour revenir), mettre cette seule feuille en paysage (ou en portrait) ;
+    panneau des miniatures pour réordonner les feuilles en les
     glissant ;
   - réglages propres à la page (menu « … ») : titre et icône sur la première feuille (masqués par
     défaut, ils restent au-dessus des feuilles), page de garde sans en-tête ni pied, premier numéro de
-    page, marges tirées avec les règles.
+    page, marges tirées avec les règles ;
+  - le sommaire donne le numéro de la feuille de chaque titre, précédé de pointillés, à l'écran comme
+    dans le PDF.
 - Styles de texte enregistrés : couleur, police (dont Helvetica Neue et Verdana), taille, gras, italique,
-  souligné, majuscules et fond pour le titre, les titres 1 à 3, les paragraphes, les citations et le
-  sommaire ; titres numérotés (1., I., A., a., i., à la suite ou imbriqués : I.1.), fond de page (ligné,
+  souligné, majuscules et fond pour le titre, les titres 1 à 3, les paragraphes, les citations, le
+  sommaire (avec ou sans pointillés et numéros de page), les légendes des images (alignées à gauche, au
+  centre ou à droite) et le texte de l'en-tête et du pied de page ; titres numérotés (1., I., A., a., i., à la suite ou imbriqués : I.1.), fond de page (ligné,
   quadrillé, Seyès, pointillé), légendes numérotées, en-tête et pied de page. Un style par défaut pour
   toutes les pages, ou un style au choix par page.
 - Renommer, dupliquer, déplacer et réordonner par glisser-déposer ; barre latérale redimensionnable à la souris.

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { migratedDb } from "../db/testdb";
 import { createPage, duplicatePage, listPages, updatePageMeta } from "./pages";
 import {
+  bandCss,
   cleanConfig,
   createStyle,
   EXPORT_SELECTORS,
@@ -90,6 +91,28 @@ describe("styleCss", () => {
     expect(cleanConfig({ numbering: { h1: "evil", h2: "decimal" }, paper: { pattern: "x" } })).toEqual({
       numbering: { h2: "decimal" },
     });
+  });
+
+  it("met en forme légendes, en-tête et pied de page, et le sommaire", () => {
+    const config = cleanConfig({
+      caption: { align: "center", bold: true },
+      band: { font: "serif", size: 12, italic: true, align: "right" },
+      toc: { underline: false, leaders: false, pages: true, align: "evil" },
+    });
+    expect(config).toEqual({
+      caption: { align: "center", bold: true },
+      band: { font: "serif", size: 12, italic: true },
+      toc: { underline: false, leaders: false },
+    });
+    const css = styleCss(config, ".s");
+    expect(css).toContain('.s .bn-editor [data-content-type="image"] .bn-file-caption { font-weight: 700; text-align: center; }');
+    expect(css).toContain(".s .sheet-band { font-family: Lyon-Text");
+    expect(css).toContain(".s .bn-editor .toc button .toc-text { text-decoration: none; }");
+    expect(css).toContain(".s .bn-editor .toc button .toc-leader { visibility: hidden; }");
+    // Pas de sélecteur vide pour l'en-tête du PDF : il passe par bandCss.
+    expect(styleCss(config, "html", EXPORT_SELECTORS)).not.toMatch(/(^|\n) *\{/);
+    expect(bandCss(config)).toBe("font-family: " + 'Lyon-Text, Georgia, "Times New Roman", serif; font-size: 12px; font-style: italic;');
+    expect(bandCss({})).toBe("");
   });
 
   it("donne une classe sûre", () => {

@@ -141,6 +141,16 @@ describe("pagination des feuilles", () => {
     expect([side.width, side.height]).toEqual([1600 + SHEET_GAP, 1000]);
   });
 
+  it("pose la suite sous un saut de section placé en tout début de texte", () => {
+    const r = paginate(
+      [block("s", 0, 30, { kind: "sectionBreak" }), block("a", 30, 100, { section: 1 }), block("b", 130, 100, { section: 1 })],
+      [A, LANDSCAPE],
+    );
+    expect(r.pages.map((p) => p.spec)).toEqual([1]);
+    expect(where(r, "a")).toEqual([0, 0, 30]);
+    expect(where(r, "b")).toEqual([0, 0, 130]);
+  });
+
   it("passe en deux colonnes sur la même feuille quand le format ne change pas", () => {
     const r = paginate(
       [

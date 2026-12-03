@@ -9,6 +9,7 @@ import {
   MoveHorizontal,
   MoreHorizontal,
   Ruler,
+  RotateCw,
   TextSelect,
   Trash2,
   ZoomIn,
@@ -21,7 +22,7 @@ import type { NautilaEditor } from "../editor/schema";
 import { useT } from "../i18n";
 import { IconButton, Menu } from "./common";
 import { confirmDialog, notify } from "./dialogs";
-import { deleteSheet, duplicateSheet, focusSheet, insertBlankSheet, moveSheet, selectSheet } from "./sheetActions";
+import { deleteSheet, duplicateSheet, focusSheet, insertBlankSheet, moveSheet, rotateSheet, selectSheet } from "./sheetActions";
 import {
   arrange,
   blockCss,
@@ -196,6 +197,7 @@ export function SheetStage({
   setSpacers,
   onMarginsChange,
   onBackgroundClick,
+  onHeadingPages,
   above,
   overlay,
   children,
@@ -217,6 +219,8 @@ export function SheetStage({
   onMarginsChange?: (margins: Margins) => void;
   /** Clic sur une feuille en dehors du texte. */
   onBackgroundClick: () => void;
+  /** Numéro de la feuille de chaque titre (sommaire du PDF). */
+  onHeadingPages?: (pages: Record<string, number>) => void;
   /** Contenu affiché au-dessus des feuilles (titre quand il n'est pas sur la feuille). */
   above?: React.ReactNode;
   /** Calque posé sur toutes les feuilles (dessins), en pixels de la feuille. */
@@ -224,6 +228,8 @@ export function SheetStage({
   children: React.ReactNode;
 }) {
   const t = useT();
+  const headingPagesRef = useRef(onHeadingPages);
+  headingPagesRef.current = onHeadingPages;
   const scope = `sheet-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [zoom, setZoomState] = useState<Zoom>(() => stored(ZOOM_KEY, readZoom));
   const setZoom = (z: Zoom) => {
@@ -448,6 +454,20 @@ export function SheetStage({
         }
       }
       setSpacers(text);
+      // Sommaire : numéro de la feuille de chaque titre (celle du bloc de premier niveau qui le contient).
+      const pageOf = new Map(pagination.placements.map((p) => [p.id, p.page]));
+      const headingPages: Record<string, number> = {};
+      for (const h of el.querySelectorAll<HTMLElement>('.bn-block-content[data-content-type="heading"]')) {
+        const own = h.closest<HTMLElement>(".bn-block-outer");
+        let top = own;
+        for (let up = top?.parentElement?.closest<HTMLElement>(".bn-block-outer"); up; up = up.parentElement?.closest<HTMLElement>(".bn-block-outer"))
+          top = up;
+        const page = top?.dataset.id !== undefined ? pageOf.get(top.dataset.id) : undefined;
+        if (own?.dataset.id && page !== undefined) headingPages[own.dataset.id] = page + firstNumber;
+      }
+      for (const [id, n] of Object.entries(headingPages))
+        css += `\n.${scope} .toc button[data-heading="${safeId(id)}"] { --toc-page: "${n}"; }`;
+      headingPagesRef.current?.(headingPages);
       const sheets: string[][] = pagination.pages.map(() => []);
       for (const p of pagination.placements) if (p.id !== "__head") sheets[p.page].push(p.id);
       setState((prev) =>
@@ -473,7 +493,7 @@ export function SheetStage({
       resize.disconnect();
       mutations.disconnect();
     };
-  }, [base, marginsPx, columns, layout, breakBeforeH1, scope, setSpacers]);
+  }, [base, marginsPx, columns, layout, breakBeforeH1, scope, setSpacers, firstNumber]);
 
   // Affichage des feuilles.
   const { pagination } = state;
@@ -557,7 +577,12 @@ export function SheetStage({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const act = async (action: "insert" | "duplicate" | "select" | "delete", k = current) => {
+  /** La feuille `k` est-elle en paysage (plus large que haute) ? */
+  const isLandscape = (k: number) => {
+    const spec = state.specs[state.pagination.pages[k]?.spec ?? 0];
+    return !!spec && spec.width > spec.height;
+  };
+  const act = async (action: "insert" | "duplicate" | "select" | "delete" | "rotate", k = current) => {
     // Après la fermeture du menu, qui rend le focus à son bouton : le curseur va ensuite dans la feuille.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const editor = getEditor();
@@ -565,6 +590,7 @@ export function SheetStage({
     if (action === "insert") insertBlankSheet(editor, state.sheets, k);
     else if (action === "duplicate") duplicateSheet(editor, state.sheets, k);
     else if (action === "select") selectSheet(editor, state.sheets, k);
+    else if (action === "rotate") rotateSheet(editor, state.sheets, k, isLandscape(k), base.width > base.height);
     else if (
       await confirmDialog({ message: t("sheetDeleteConfirm").replace("{n}", String(k + firstNumber)), danger: true })
     ) {
@@ -591,6 +617,11 @@ export function SheetStage({
     { icon: <FilePlus2 size={16} />, label: t("sheetInsert"), onClick: () => void act("insert") },
     { icon: <Copy size={16} />, label: t("sheetDuplicate"), onClick: () => void act("duplicate") },
     { icon: <TextSelect size={16} />, label: t("sheetSelect"), onClick: () => void act("select") },
+    {
+      icon: <RotateCw size={16} />,
+      label: t(isLandscape(current) ? "sheetRotatePortrait" : "sheetRotateLandscape"),
+      onClick: () => void act("rotate"),
+    },
     "separator" as const,
     { icon: <Trash2 size={16} />, label: t("sheetDelete"), danger: true, onClick: () => void act("delete") },
   ];
@@ -863,13 +894,13 @@ function SheetChrome({
             {showBands(k) && (
               <>
                 <div
-                  className="absolute flex items-end gap-2 pb-[3mm] text-[8.5pt] leading-none text-faint"
+                  className="sheet-band absolute flex items-end gap-2 pb-[3mm] text-[8.5pt] leading-none text-faint"
                   style={{ left: o.x + m.left, width: spec.width - m.left - m.right, top: o.y, height: m.top }}
                 >
                   {band(bands.header, k)}
                 </div>
                 <div
-                  className="absolute flex items-start gap-2 pt-[3mm] text-[8.5pt] leading-none text-faint"
+                  className="sheet-band absolute flex items-start gap-2 pt-[3mm] text-[8.5pt] leading-none text-faint"
                   style={{
                     left: o.x + m.left,
                     width: spec.width - m.left - m.right,
@@ -1065,6 +1096,8 @@ function Thumbnails({
             draggable={sheets[k]?.length > 0}
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
+              // (Firefox ne commence pas le glisser sans donnée)
+              e.dataTransfer.setData("text/plain", String(k + firstNumber));
               setDrag({ from: k, over: k });
             }}
             onDragOver={(e) => {

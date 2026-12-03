@@ -59,6 +59,11 @@ describe("printCss", () => {
     expect(printCss(settings({}), ctx, 1)).not.toContain("counter-increment");
   });
 
+  it("applique la typographie du style à l'en-tête et au pied de page", () => {
+    const css = printCss(settings({ footer: { left: "", center: "{page}", right: "" } }), ctx, 1, "font-style: italic;");
+    expect(css).toMatch(/@bottom-center \{ content: counter\(page\);[^}]*font-size: 8\.5pt;[^}]*font-style: italic; \}/);
+  });
+
   it("vide les zones de la première page si demandé", () => {
     expect(printCss(settings({ bandsOnFirstPage: false }), ctx)).toContain('@page :first { @top-left { content: ""; }');
     expect(printCss(settings({}), ctx)).not.toContain("@page :first");

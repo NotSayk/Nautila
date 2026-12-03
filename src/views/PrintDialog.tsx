@@ -355,6 +355,9 @@ export function PrintDialog({
             ))}
           </div>
           {forced?.bands && <p className="mt-1.5 text-xs text-faint">{t("printBandsForced")}</p>}
+          {/firefox/i.test(navigator.userAgent) && (
+            <p className="mt-1.5 rounded-md bg-hover px-2 py-1.5 text-xs text-muted">{t("printFirefoxBands")}</p>
+          )}
           <div className="mt-1">
             <Check
               label={t("bandsOnFirstPage")}

@@ -237,14 +237,20 @@ const BAND_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helveti
  * Les six zones de marge sont toujours définies, vides au besoin : Chrome et Edge n'impriment alors
  * pas leur propre en-tête (date, adresse du document), qui n'a pas de sens pour une note.
  */
-export function printCss(s: PrintSettings, ctx: BandContext, firstNumber = 1): string {
+export function printCss(
+  s: PrintSettings,
+  ctx: BandContext,
+  firstNumber = 1,
+  /** Typographie de l'en-tête et du pied venue du style de la page (voir bandCss), déjà vérifiée. */
+  bandStyle = "",
+): string {
   const m = s.margins;
   const boxes = BOXES.map(([band, side, box]) => {
     const content = bandContent(s[band][side], ctx);
     if (!content) return `  @${box} { content: ""; }`;
     const align = side === "left" ? "left" : side === "right" ? "right" : "center";
     const pad = band === "header" ? "bottom" : "top";
-    return `  @${box} { content: ${content}; font-family: ${BAND_FONT}; font-size: 8.5pt; color: #787774; text-align: ${align}; vertical-align: ${pad === "bottom" ? "bottom" : "top"}; padding-${pad}: 3mm; }`;
+    return `  @${box} { content: ${content}; font-family: ${BAND_FONT}; font-size: 8.5pt; color: #787774; text-align: ${align}; vertical-align: ${pad === "bottom" ? "bottom" : "top"}; padding-${pad}: 3mm;${bandStyle ? ` ${bandStyle}` : ""} }`;
   });
   const rules = [
     `@page { size: ${s.format} ${s.orientation}; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm;\n${boxes.join("\n")}\n}`,

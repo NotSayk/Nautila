@@ -120,6 +120,61 @@ export function moveSheet(editor: NautilaEditor, sheets: string[][], from: numbe
   editor.replaceBlocks(editor.document, next as any);
 }
 
+/**
+ * Tourne une seule feuille (paysage ↔ portrait) : un saut de section la précède, avec l'autre
+ * orientation, et un autre la suit pour revenir à la section d'avant. Un saut de page à ces endroits
+ * devient le saut de section ; un saut de section déjà là est modifié plutôt que doublé.
+ */
+export function rotateSheet(
+  editor: NautilaEditor,
+  sheets: string[][],
+  k: number,
+  /** Orientation actuelle de la feuille, et celle de la page (des feuilles sans saut de section). */
+  landscape: boolean,
+  baseLandscape: boolean,
+) {
+  const ids = sheets[k];
+  if (!ids?.length) return;
+  const doc = editor.document;
+  const first = doc.findIndex((b) => b.id === ids[0]);
+  const last = doc.findIndex((b) => b.id === ids[ids.length - 1]);
+  if (first < 0 || last < 0) return;
+  // Saut de section qui ouvre déjà la feuille, s'il y en a un.
+  const open = isSection(doc[first]) ? first : isSection(doc[first - 1]) ? first - 1 : -1;
+  // Section d'avant : celle du dernier saut de section qui précède.
+  let before = { orientation: "", columns: 1 };
+  for (let i = 0; i < (open >= 0 ? open : first); i++)
+    if (isSection(doc[i])) {
+      const p = doc[i].props as { orientation?: string; columns?: number };
+      before = { orientation: p.orientation ?? "", columns: Number(p.columns) === 2 ? 2 : 1 };
+    }
+  const turned = { orientation: landscape ? "portrait" : "landscape", columns: before.columns };
+  const same = (b: (typeof doc)[number] | undefined, s: typeof before) => {
+    const p = (b?.props ?? {}) as { orientation?: string; columns?: number };
+    return isSection(b) && (p.orientation ?? "") === s.orientation && (Number(p.columns) === 2 ? 2 : 1) === s.columns;
+  };
+  // Fin de la feuille : un saut final (posé en bas de la feuille) ou le début de la suivante.
+  const tail = isBreak(doc[last]) ? doc[last] : null;
+  const closing = isSection(doc[last]) && last !== open ? doc[last] : isSection(doc[last + 1]) ? doc[last + 1] : null;
+  const more = last < doc.length - 1;
+  editor.transact(() => {
+    const was = before.orientation ? before.orientation === "landscape" : baseLandscape;
+    if (open >= 0 && was !== landscape) {
+      // Feuille déjà tournée, remise comme les autres : les sauts de section redeviennent des sauts de page.
+      if (closing && same(closing, before)) editor.replaceBlocks([closing], [{ type: "pageBreak" }] as never);
+      if (open > 0) editor.replaceBlocks([doc[open]], [{ type: "pageBreak" }] as never);
+      else editor.removeBlocks([doc[open]]);
+      return;
+    }
+    if (open >= 0) editor.updateBlock(doc[open], { props: turned } as never);
+    else if (isBreak(doc[first - 1])) editor.replaceBlocks([doc[first - 1]], [{ type: "sectionBreak", props: turned }] as never);
+    else editor.insertBlocks([{ type: "sectionBreak", props: turned }] as never, doc[first], "before");
+    if (!more || closing) return;
+    if (tail) editor.replaceBlocks([tail], [{ type: "sectionBreak", props: before }] as never);
+    else editor.insertBlocks([{ type: "sectionBreak", props: before }] as never, doc[last], "after");
+  });
+}
+
 /** Position d'un bloc (par identifiant) dans le document ProseMirror. */
 function blockRange(editor: NautilaEditor, id: string): [number, number] | null {
   let found: [number, number] | null = null;

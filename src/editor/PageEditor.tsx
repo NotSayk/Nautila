@@ -45,6 +45,7 @@ import { Comments } from "./Comments";
 import { CopyBlockButton } from "./CopyBlock";
 import { CropHost, ImageToolbarButtons } from "./ImageTools";
 import { inkArray } from "./ink";
+import { FontSelect, FontSizeSelect } from "./textStyles";
 import { currentSection, pageBreakShortcut, setTextSpacers, sheetSpacers, type TextSpacer } from "./pageFlow";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
@@ -644,6 +645,33 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     editor.focus();
   };
 
+  /**
+   * Barre de mise en forme regroupée : type de bloc, police et taille ; gras, italique, souligné,
+   * barré, couleur, lien ; alignement et retrait ; puis les outils propres au bloc (fichier, image…).
+   */
+  const toolbarItems = () => {
+    const items = getFormattingToolbarItems();
+    const byKey = new Map(items.map((el) => [String(el.key), el]));
+    const take = (...keys: string[]) =>
+      keys.flatMap((k) => {
+        const el = byKey.get(k);
+        byKey.delete(k);
+        return el ? [el] : [];
+      });
+    const sep = (k: string) => <span key={k} className="nt-toolbar-sep" aria-hidden />;
+    return [
+      ...take("blockTypeSelect"),
+      <FontSelect key="fontSelect" />,
+      <FontSizeSelect key="fontSizeSelect" />,
+      sep("s1"),
+      ...take("boldStyleButton", "italicStyleButton", "underlineStyleButton", "strikeStyleButton", "colorStyleButton", "createLinkButton"),
+      sep("s2"),
+      ...take("textAlignLeftButton", "textAlignCenterButton", "textAlignRightButton", "nestBlockButton", "unnestBlockButton"),
+      ...[...byKey.values()],
+      <ImageToolbarButtons key="imageTools" />,
+    ];
+  };
+
   return (
     <SyncChain.Provider value={syncChain}>
       <BlockNoteView
@@ -657,7 +685,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         <FormattingToolbarController
           formattingToolbar={() => (
             <FormattingToolbar>
-              {[...getFormattingToolbarItems(), <ImageToolbarButtons key="imageTools" />]}
+              {toolbarItems()}
             </FormattingToolbar>
           )}
         />

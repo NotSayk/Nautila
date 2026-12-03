@@ -340,6 +340,39 @@ describe("renderPageHtml", () => {
     expect(body.indexOf("footnotes")).toBeGreaterThan(body.indexOf("Large"));
   });
 
+  it("numérote le sommaire avec les pages des feuilles, pointillés compris", () => {
+    const blocks: ExportBlock[] = [
+      { id: "toc", type: "toc" },
+      { id: "h1", type: "heading", props: { level: 1 }, content: [text("Un")] },
+      { id: "h2", type: "heading", props: { level: 1 }, content: [text("Deux")] },
+    ];
+    const body = renderBlocksHtml(blocks, { ...emptySources(), tocPages: { h1: 1, h2: 4 } }, t);
+    expect(body).toContain('<span class="toc-text">Un</span><span class="toc-leader"></span><span class="toc-page">1</span>');
+    expect(body).toContain('<span class="toc-page">4</span>');
+    expect(renderBlocksHtml(blocks, emptySources(), t)).not.toContain("toc-page");
+  });
+
+  it("garde la police et la taille choisies sur un morceau de texte, valeurs vérifiées", () => {
+    const body = renderBlocksHtml(
+      [
+        {
+          id: "f",
+          type: "paragraph",
+          content: [
+            text("Serif", { font: "serif", fontSize: "18" }),
+            text(" piège", { font: "x;color:red", fontSize: "999" }),
+          ],
+        },
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body).toMatch(/<span style="font-family:Lyon-Text[^"]*;font-size:18pt">Serif<\/span>/);
+    expect(body).toContain("<p>Serif</span> piège</p>".slice(-10));
+    expect(body).not.toContain("999");
+    expect(body).not.toContain("color:red");
+  });
+
   it("ignore les blocs vides", () => {
     const body = renderBlocksHtml(
       [

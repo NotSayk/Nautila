@@ -79,6 +79,7 @@ import {
   createStyle,
   EXPORT_SELECTORS,
   pageStyle,
+  bandCss,
   styleBands,
   styleCss,
   styleScope,
@@ -216,6 +217,8 @@ export function PageView({ id }: { id: string }) {
   const coverInput = useRef<HTMLInputElement>(null);
   const [mentions, setMentions] = useState<PageMeta[]>([]);
   const editor = useRef<PageEditorHandle>(null);
+  /** Numéro de feuille de chaque titre, tel qu'affiché (feuilles A4). */
+  const headingPages = useRef<Record<string, number>>({});
   const isDatabase = page?.kind === "database";
   const parent = pages.find((p) => p.id === page?.parent_id);
 
@@ -340,6 +343,8 @@ export function PageView({ id }: { id: string }) {
       readDoc: (ydoc) => current.readDoc(ydoc) as ExportBlock[],
     });
     if (ydoc) sources.ink = inkByBlock(inkArray(ydoc).toArray());
+    // Feuilles A4 : le PDF a la même mise en page, le sommaire reprend les numéros des feuilles.
+    if (sheet) sources.tocPages = headingPages.current;
     const meta = {
       title,
       icon: page.icon,
@@ -353,7 +358,14 @@ export function PageView({ id }: { id: string }) {
     };
     const css = [
       textStyle && (print?.applyStyle ?? true) ? styleCss(textStyle.config, "html", EXPORT_SELECTORS, true) : "",
-      print ? printCss(print, bandContext(), sheet ? sheetSettings.firstNumber : 1) : "",
+      print
+        ? printCss(
+            print,
+            bandContext(),
+            sheet ? sheetSettings.firstNumber : 1,
+            textStyle && (print.applyStyle ?? true) ? bandCss(textStyle.config) : "",
+          )
+        : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -900,6 +912,7 @@ export function PageView({ id }: { id: string }) {
               ctx: bandContext(),
               fontSize: printSettings.fontSize ?? (page.small_text ? 10 : 11.5),
               onBackgroundClick: () => editor.current?.focusEnd(),
+              onHeadingPages: (pages) => (headingPages.current = pages),
               getEditor: () => editor.current?.editor() ?? null,
               setSpacers: setSheetSpacers,
               firstNumber: sheetSettings.firstNumber,

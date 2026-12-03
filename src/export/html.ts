@@ -8,6 +8,7 @@ import type { CodeToken } from "../editor/highlight";
 import { inkSvg, type InkStroke } from "../editor/ink";
 import type { Prop, Row, Value } from "../data/dbquery";
 import type { PageFont } from "../data/pages";
+import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
 import { citeLabel, type Reference } from "../data/refs";
 import type { Key, Lang } from "../i18n";
 
@@ -36,6 +37,8 @@ export type ExportSources = {
   code: Map<string, CodeToken[][]>;
   /** Dessins de la page, par bloc de premier niveau. */
   ink?: Map<string, InkStroke[]>;
+  /** Numéro de page de chaque titre (feuilles A4) : le sommaire les affiche après des pointillés. */
+  tocPages?: Record<string, number>;
 };
 export type ExportPage = {
   title: string;
@@ -138,7 +141,16 @@ function styledText(text: string, styles: Styles = {}): string {
   if (styles.strike) html = `<s>${html}</s>`;
   const text_ = color(styles.textColor, "text");
   const bg = color(styles.backgroundColor, "background");
-  if (text_ || bg) html = `<span${styleAttr([text_ && `color:${text_}`, bg && `background:${bg}`])}>${html}</span>`;
+  // Police et taille choisies dans la barre (valeurs vérifiées : police connue, taille bornée).
+  const font = cleanFont(styles.font);
+  const size = cleanFontSize(styles.fontSize);
+  if (text_ || bg || font || size)
+    html = `<span${styleAttr([
+      text_ && `color:${text_}`,
+      bg && `background:${bg}`,
+      font && `font-family:${STYLE_FONTS[font]}`,
+      size && `font-size:${size}pt`,
+    ])}>${html}</span>`;
   return html;
 }
 
@@ -533,7 +545,11 @@ function renderToc(ctx: Ctx): string {
   const top = Math.min(...ctx.headings.map((h) => h.level));
   const links = ctx.headings
     .map(
-      (h) => `<a href="#${anchorId(h.id)}" data-level="${h.level}" style="padding-left:${(h.level - top) * 1.4}em">${escapeHtml(h.text)}</a>`,
+      (h) => {
+        const n = ctx.sources.tocPages?.[h.id];
+        const page = Number.isInteger(n) ? `<span class="toc-leader"></span><span class="toc-page">${n}</span>` : "";
+        return `<a href="#${anchorId(h.id)}" data-level="${h.level}" style="padding-left:${(h.level - top) * 1.4}em"><span class="toc-text">${escapeHtml(h.text)}</span>${page}</a>`;
+      },
     )
     .join("");
   return `<nav class="toc" aria-label="${escapeHtml(ctx.t("toc"))}">${links}</nav>`;
@@ -897,7 +913,10 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .flashcard > div + div { border-left: 1px solid #e3e2df; }
 .fc-label { display: block; margin-bottom: 2px; color: #787774; font-size: 0.75em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .toc { display: flex; flex-direction: column; margin: 0.6em 0; }
-.toc a { padding: 2px 0; color: #5f5e5b; text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.25); text-underline-offset: 3px; }
+.toc a { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; color: #5f5e5b; text-decoration: none; }
+.toc-text { text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.25); text-underline-offset: 3px; }
+.toc-leader { flex: 1; min-width: 1.5em; border-bottom: 2px dotted rgba(55, 53, 47, 0.4); transform: translateY(-0.3em); }
+.toc-page { font-variant-numeric: tabular-nums; }
 .page-ref { font-weight: 500; text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.3); text-underline-offset: 3px; }
 .page-ref.missing, .muted { color: #9b9a97; text-decoration: none; }
 .cite { color: #5f5e5b; }
