@@ -1,6 +1,6 @@
 [package]
 name = "nautila"
-version = "0.6.6"
+version = "0.6.7"
 description = "Notes hors connexion pour les étudiants"
 license = "AGPL-3.0-or-later"
 edition = "2021"
