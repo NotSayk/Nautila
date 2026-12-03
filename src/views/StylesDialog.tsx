@@ -309,6 +309,14 @@ function Preview({ config }: { config: StyleConfig }) {
             {tocEntry(1, t("elH1"), 1)}
             {tocEntry(2, t("elH2"), 2)}
           </div>
+          {/* Table des figures : présentée comme le sommaire, numérotée comme la légende de l'image. */}
+          <div className="sp-toc mt-1.5 flex flex-col text-[0.9em] text-muted" aria-label={t("figureList")}>
+            <span data-figure="">
+              <span className="toc-text">{t("previewCaption")}</span>
+              <span className="toc-leader" />
+              <span className="toc-page">2</span>
+            </span>
+          </div>
           <p
             className="sp-h1 mt-3 text-[1.875em] font-semibold leading-tight"
             style={{ "--level": "1.875em" } as React.CSSProperties}
