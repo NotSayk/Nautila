@@ -65,7 +65,11 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
   le style de texte de la page s'applique aussi à l'export. Réglages synchronisés entre les appareils.
 - Import Markdown, Word (.docx), PDF (une page par document) et export Notion (.zip : pages, images, bases de données, relations
   entre bases, choix multiples et liens entre pages) ; sauvegarde et restauration complètes en JSON.
-- Synchronisation entre appareils via un serveur auto-hébergé, avec comptes.
+- Synchronisation entre appareils via un serveur auto-hébergé, avec comptes. Un appareil resté sur une ancienne
+  version n'efface pas les réglages récents (icône colorée…) des autres, et retélécharge ce qui lui manquait
+  une fois mis à jour.
+- Version web : numéro de version dans les paramètres, et invitation à recharger l'onglet quand une nouvelle
+  version est en ligne.
 - Partage en direct : plusieurs comptes modifient la même page, avec curseurs nommés. Le propriétaire
   choisit qui peut modifier, qui ne fait que lire, et peut retirer un participant. Une page partagée se
   met à jour même fermée (au lancement, à la reconnexion), et ses images et fichiers sont visibles de tous.

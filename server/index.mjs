@@ -614,6 +614,19 @@ function transaction(userId, write) {
   }
 }
 
+/**
+ * Ligne reçue, complétée des champs qu'elle n'a pas et que la version enregistrée a : un appareil
+ * plus ancien ne connaît pas les colonnes récentes (icône colorée…) et ne doit pas les effacer pour
+ * les autres. Un champ vidé exprès arrive à `null`, il n'est donc pas concerné. Les champs reçus
+ * gardent leur ordre, pour que la ligne enregistrée reste identique à celle envoyée quand rien ne manque.
+ */
+function keepUnknown(data, current) {
+  if (!current || typeof current !== "object" || Array.isArray(current)) return data;
+  const out = { ...data };
+  for (const [key, value] of Object.entries(current)) if (!(key in out)) out[key] = value;
+  return out;
+}
+
 function sync(user, body) {
   const since = Number(body.since) || 0;
   // Une seule fois chaque ligne (la dernière envoyée) : sinon un lot répétant mille fois une grosse
@@ -641,9 +654,10 @@ function sync(user, body) {
       if (c.tbl === "pages" && data && existing?.data) {
         const current = JSON.parse(existing.data);
         const ydoc = mergeDocs(current.ydoc ?? null, data.ydoc ?? null);
-        data = at >= existing.at ? { ...data, ydoc } : { ...current, ydoc };
+        data = at >= existing.at ? { ...keepUnknown(data, current), ydoc } : { ...current, ydoc };
         stamp = Math.max(at, existing.at);
       } else if (existing && at < existing.at) continue;
+      else if (data && existing?.data) data = keepUnknown(data, JSON.parse(existing.data));
 
       const json = data === null ? null : JSON.stringify(data);
       if (existing && existing.data === json && existing.at === stamp) continue;

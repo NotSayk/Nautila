@@ -12,15 +12,16 @@ import {
   startUpdateChecks,
   useUpdate,
 } from "../update/updater";
+import { dismissWebUpdate, reloadForUpdate, startWebUpdateChecks, useWebUpdate, WEB_VERSION } from "../update/web";
 import type { MenuItem } from "./common";
 
 const BUTTON = "h-7 rounded-md px-2.5 font-medium";
 const PRIMARY = `${BUTTON} bg-accent text-white hover:opacity-90`;
 
-/** Entrées du menu Paramètres : version installée et recherche manuelle (app de bureau seulement). */
+/** Entrées du menu Paramètres : version qui tourne, et recherche manuelle dans l'app de bureau. */
 export function useUpdateMenuItems(t: (key: Key) => string): MenuItem[] {
   const current = useUpdate((s) => s.current);
-  if (!isTauri()) return [];
+  if (!isTauri()) return ["separator", { note: t("updateCurrent").replace("{version}", WEB_VERSION) }];
   return [
     "separator",
     ...(current ? [{ note: t("updateCurrent").replace("{version}", current) }] : []),
@@ -30,7 +31,36 @@ export function useUpdateMenuItems(t: (key: Key) => string): MenuItem[] {
 
 /** Bas de la barre latérale : lien de téléchargement dans le navigateur, carte de mise à jour dans l'app. */
 export function AppUpdate() {
-  return isTauri() ? <UpdateCard /> : <DownloadLink />;
+  return isTauri() ? (
+    <UpdateCard />
+  ) : (
+    <>
+      <WebUpdateCard />
+      <DownloadLink />
+    </>
+  );
+}
+
+/** Version web : une construction plus récente est en ligne, l'onglet doit être rechargé pour l'utiliser. */
+function WebUpdateCard() {
+  const t = useT();
+  const { found, dismissed } = useWebUpdate();
+  useEffect(startWebUpdateChecks, []);
+  if (!found || found.build === dismissed) return null;
+  return (
+    <div className="mb-1 rounded-md bg-pop p-2.5 text-[13px] shadow-pop" role="status">
+      <p className="font-medium text-ink">{t("webUpdateAvailable").replace("{version}", found.version)}</p>
+      <p className="mt-1 text-xs leading-5 text-muted">{t("webUpdateHint")}</p>
+      <div className="mt-2 flex gap-1.5">
+        <button className={PRIMARY} onClick={reloadForUpdate}>
+          {t("webUpdateReload")}
+        </button>
+        <button className={`${BUTTON} text-muted hover:bg-hover`} onClick={dismissWebUpdate}>
+          {t("updateLater")}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function DownloadLink() {

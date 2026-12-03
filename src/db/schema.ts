@@ -310,6 +310,9 @@ const alreadyApplied = (err: unknown) =>
  */
 export async function migrate(db: Db): Promise<void> {
   const [{ user_version }] = await db.all<{ user_version: number }>("PRAGMA user_version");
+  if (user_version >= MIGRATIONS.length) return;
+  // Base existante : on note ses colonnes synchronisées pour savoir si la mise à jour en ajoute.
+  const before = user_version > 0 ? await syncedColumns(db) : null;
   for (let v = user_version; v < MIGRATIONS.length; v++) {
     const bump = `PRAGMA user_version = ${v + 1}`;
     try {
@@ -326,4 +329,19 @@ export async function migrate(db: Db): Promise<void> {
       await db.run(bump);
     }
   }
+  if (before) {
+    const after = await syncedColumns(db);
+    // Les lignes reçues avant la mise à jour ont perdu ces colonnes (ou ont été écartées si la table
+    // n'existait pas) : tout est redemandé au serveur. Rien n'est renvoyé, et les modifications locales
+    // encore en attente restent prioritaires (voir src/sync/engine.ts).
+    if ([...after].some((col) => !before.has(col))) await db.run("UPDATE sync_state SET seq = 0");
+  }
+}
+
+/** Colonnes des tables synchronisées, sous la forme « table.colonne ». */
+async function syncedColumns(db: Db): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const table of Object.keys(SYNC_TABLES))
+    for (const { name } of await db.all<{ name: string }>(`PRAGMA table_info(${table})`)) out.add(`${table}.${name}`);
+  return out;
 }

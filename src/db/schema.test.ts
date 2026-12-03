@@ -79,4 +79,29 @@ describe("migrations", () => {
     await migrate(db);
     expect(await db.all("SELECT recurrence FROM tasks")).toEqual([{ recurrence: "weekly" }]);
   });
+  it("redemandent tout au serveur quand une mise à jour ajoute des colonnes synchronisées", async () => {
+    const db = memoryDb();
+    await migrate(db);
+    // Base d'avant les icônes colorées (version 12), déjà synchronisée jusqu'au numéro 42.
+    for (const name of ["styles", "settings"]) {
+      for (const op of ["insert", "update", "delete"]) await db.run(`DROP TRIGGER sync_${name}_${op}`);
+      await db.run(`DROP TABLE ${name}`);
+    }
+    for (const col of ["icon_glyph", "icon_color", "style_id"]) await db.run(`ALTER TABLE pages DROP COLUMN ${col}`);
+    await db.run("PRAGMA user_version = 12");
+    await db.run("UPDATE sync_state SET seq = 42");
+    await migrate(db);
+    expect(await db.all("SELECT seq FROM sync_state")).toEqual([{ seq: 0 }]);
+    expect(await db.all("SELECT COUNT(*) AS n FROM sync_log")).toEqual([{ n: 0 }]);
+  });
+
+  it("ne redemandent rien quand la mise à jour n'ajoute pas de colonne synchronisée", async () => {
+    const db = memoryDb();
+    await migrate(db);
+    await db.run("UPDATE sync_state SET seq = 42");
+    await db.run("PRAGMA user_version = 10");
+    await migrate(db);
+    await migrate(db);
+    expect(await db.all("SELECT seq FROM sync_state")).toEqual([{ seq: 42 }]);
+  });
 });

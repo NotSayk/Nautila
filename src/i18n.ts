@@ -558,6 +558,9 @@ const fr = {
   updateCheck: "Rechercher des mises à jour",
   updateUpToDate: "Nautila est à jour",
   updateCurrent: "Version {version}",
+  webUpdateAvailable: "Une nouvelle version de Nautila est en ligne ({version})",
+  webUpdateHint: "Recharge la page pour l’utiliser : tes notes restent sur l’appareil.",
+  webUpdateReload: "Recharger",
   updateReleasesPage: "Page des versions",
   updateCheckFailed: "Impossible de vérifier les mises à jour. Vérifie ta connexion, ou consulte la page des versions.",
   updateInstallFailed:
@@ -1541,6 +1544,9 @@ const en: typeof fr = {
   updateCheck: "Check for updates",
   updateUpToDate: "Nautila is up to date",
   updateCurrent: "Version {version}",
+  webUpdateAvailable: "A new version of Nautila is online ({version})",
+  webUpdateHint: "Reload the page to use it: your notes stay on this device.",
+  webUpdateReload: "Reload",
   updateReleasesPage: "Releases page",
   updateCheckFailed: "Couldn't check for updates. Check your connection, or open the releases page.",
   updateInstallFailed:

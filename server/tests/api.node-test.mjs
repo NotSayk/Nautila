@@ -177,6 +177,39 @@ describe("serveur", () => {
     assert.equal(print.data.value, value);
   });
 
+  it("garde les champs qu'un appareil plus ancien n'envoie pas", async () => {
+    const token = await account("ancien");
+    const page = (at, extra) => ({
+      tbl: "pages",
+      id: "p1",
+      at,
+      data: { id: "p1", title: "Maths", updated_at: at, ...extra },
+    });
+    const pull = async () =>
+      (await call(base, "/api/sync", { body: { since: 0, changes: [] }, token })).json.changes.find(
+        (c) => c.id === "p1",
+      ).data;
+    // Appareil à jour : icône dessinée et couleur.
+    await call(base, "/api/sync", { body: { since: 0, changes: [page(1000, { icon_glyph: "book", icon_color: "#dc2626" })] }, token });
+    // Appareil ancien : renomme la page sans connaître les colonnes de l'icône.
+    await call(base, "/api/sync", { body: { since: 0, changes: [page(2000, { title: "Algèbre" })] }, token });
+    let data = await pull();
+    assert.equal(data.title, "Algèbre");
+    assert.equal(data.icon_glyph, "book");
+    assert.equal(data.icon_color, "#dc2626");
+    // Un appareil à jour qui retire l'icône envoie null : c'est respecté.
+    await call(base, "/api/sync", { body: { since: 0, changes: [page(3000, { title: "Algèbre", icon_glyph: null, icon_color: null })] }, token });
+    data = await pull();
+    assert.equal(data.icon_glyph, null);
+    assert.equal(data.icon_color, null);
+    // Même règle hors des pages.
+    const style = (at, data) => ({ tbl: "styles", id: "s1", at, data: { id: "s1", ...data } });
+    await call(base, "/api/sync", { body: { since: 0, changes: [style(1000, { name: "A", config: "{}", extra: 1 })] }, token });
+    await call(base, "/api/sync", { body: { since: 0, changes: [style(2000, { name: "B", config: "{}" })] }, token });
+    const styles = (await call(base, "/api/sync", { body: { since: 0, changes: [] }, token })).json.changes;
+    assert.deepEqual(styles.find((c) => c.id === "s1").data, { id: "s1", name: "B", config: "{}", extra: 1 });
+  });
+
   it("isole les jetons MCP et permet de les révoquer", async () => {
     const token = await account("david");
     const { json } = await call(base, "/api/token", { token });
