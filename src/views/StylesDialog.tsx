@@ -5,12 +5,14 @@ import {
   Bold,
   CaseUpper,
   Copy,
+  Download,
   Hash,
   Italic,
   MoreHorizontal,
   Plus,
   Trash2,
   Underline,
+  Upload,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +26,8 @@ import {
   STYLE_FONTS,
   STYLE_PRESETS,
   styleCss,
+  stylesFromFile,
+  stylesToFile,
   TEXT_ALIGNS,
   updateStyle,
   type ElementStyle,
@@ -38,7 +42,12 @@ import { FONT_LABEL } from "../editor/textStyles";
 import { useT, type Key } from "../i18n";
 import { useStore } from "../store";
 import { IconButton } from "./common";
-import { confirmDialog, Modal } from "./dialogs";
+import { download } from "../data/backup";
+import { confirmDialog, Modal, notify } from "./dialogs";
+
+/** Nom de fichier lisible et sûr pour un style exporté. */
+const styleFileName = (name: string) =>
+  `${name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 60) || "styles"}.nautila-styles.json`;
 
 const ELEMENT_LABEL: Record<StyleElement, Key> = {
   title: "elTitle",
@@ -525,6 +534,37 @@ export function StylesDialog() {
     setSelected(id);
   };
 
+  /** Partage : un fichier .json qu'un autre utilisateur de Nautila importe dans sa fenêtre des styles. */
+  const exportStyles = async (list: { name: string; config: StyleConfig }[], name: string) => {
+    await flush();
+    download(styleFileName(name), stylesToFile(list), "application/json");
+  };
+  const fileInput = useRef<HTMLInputElement>(null);
+  const importStyles = async (file: File) => {
+    let found: { name: string; config: StyleConfig }[];
+    try {
+      found = stylesFromFile(await file.text());
+    } catch {
+      notify(t("styleImportInvalid"));
+      return;
+    }
+    if (!found.length) return notify(t("styleImportInvalid"));
+    await flush();
+    const taken = new Set(useStore.getState().styles.map((s) => s.name));
+    let first: string | null = null;
+    for (const s of found) {
+      // Un style du même nom est gardé : l'importé prend un nom distinct.
+      let name = s.name;
+      for (let n = 2; taken.has(name); n++) name = `${s.name} (${n})`;
+      taken.add(name);
+      const id = await createStyle(name, s.config);
+      first ??= id;
+    }
+    await refresh();
+    if (first) setSelected(first);
+    notify(t("styleImported").replace("{n}", String(found.length)));
+  };
+
   const remove = async (style: TextStyle) => {
     if (!(await confirmDialog({ message: t("confirmDeleteStyle"), confirmLabel: t("delete"), danger: true }))) return;
     pending.current = null;
@@ -579,6 +619,39 @@ export function StylesDialog() {
               {t(PRESET_LABEL[p])}
             </button>
           ))}
+          <p className="mt-3 px-2 pb-1 text-xs text-faint">{t("styleShare")}</p>
+          <button
+            onClick={() => fileInput.current?.click()}
+            className="flex h-8 items-center gap-2 rounded-md px-2 text-left text-muted hover:bg-hover"
+          >
+            <Upload size={14} />
+            {t("styleImport")}
+          </button>
+          {styles.length > 1 && (
+            <button
+              onClick={() =>
+                void exportStyles(
+                  styles.map((s) => (s.id === draft?.id ? { name: draft.name, config: draft.config } : s)),
+                  t("textStyles"),
+                )
+              }
+              className="flex h-8 items-center gap-2 rounded-md px-2 text-left text-muted hover:bg-hover"
+            >
+              <Download size={14} />
+              {t("styleExportAll")}
+            </button>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void importStyles(file);
+            }}
+          />
         </div>
 
         {current && draft ? (
@@ -596,6 +669,12 @@ export function StylesDialog() {
                 onClick={() => void create("blank", { ...current, config: draft.config, name: draft.name })}
               >
                 <Copy size={15} />
+              </IconButton>
+              <IconButton
+                label={t("styleExport")}
+                onClick={() => void exportStyles([{ name: draft.name, config: draft.config }], draft.name)}
+              >
+                <Download size={15} />
               </IconButton>
               <IconButton label={t("deleteStyle")} onClick={() => void remove(current)}>
                 <Trash2 size={15} />

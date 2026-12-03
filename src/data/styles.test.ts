@@ -14,6 +14,8 @@ import {
   setDefaultStyle,
   styleCss,
   styleScope,
+  stylesFromFile,
+  stylesToFile,
   updateStyle,
 } from "./styles";
 
@@ -113,6 +115,18 @@ describe("styleCss", () => {
     expect(styleCss(config, "html", EXPORT_SELECTORS)).not.toMatch(/(^|\n) *\{/);
     expect(bandCss(config)).toBe("font-family: " + 'Lyon-Text, Georgia, "Times New Roman", serif; font-size: 12px; font-style: italic;');
     expect(bandCss({})).toBe("");
+  });
+
+  it("exporte et réimporte des styles à partager, en ne gardant que des valeurs reconnues", () => {
+    const file = stylesToFile([{ name: "Bio", config: { h1: { color: "#123456" }, caption: { align: "center" } } }]);
+    expect(stylesFromFile(file)).toEqual([{ name: "Bio", config: { h1: { color: "#123456" }, caption: { align: "center" } } }]);
+    const hostile = JSON.stringify({
+      format: "nautila-styles",
+      styles: [{ name: "  \u0000", config: { h1: { color: "red;}" }, body: { font: "x" } } }, null, 3],
+    });
+    expect(stylesFromFile(hostile)).toEqual([{ name: "Style", config: {} }]);
+    expect(() => stylesFromFile("{}")).toThrow();
+    expect(() => stylesFromFile("pas du json")).toThrow();
   });
 
   it("donne une classe sûre", () => {

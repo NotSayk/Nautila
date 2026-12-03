@@ -52,7 +52,8 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
   sommaire (avec ou sans pointillés et numéros de page), les légendes des images (alignées à gauche, au
   centre ou à droite) et le texte de l'en-tête et du pied de page ; titres numérotés (1., I., A., a., i., à la suite ou imbriqués : I.1.), fond de page (ligné,
   quadrillé, Seyès, pointillé), légendes numérotées, en-tête et pied de page. Un style par défaut pour
-  toutes les pages, ou un style au choix par page.
+  toutes les pages, ou un style au choix par page. Un style s'exporte en fichier `.nautila-styles.json` (bouton
+  « Exporter », ou « Exporter tous les styles ») que d'autres importent dans leur fenêtre des styles.
 - Renommer, dupliquer, déplacer et réordonner par glisser-déposer ; barre latérale redimensionnable à la souris.
 - Touche Suppr sur la page sélectionnée dans l'arbre pour la mettre à la corbeille, Ctrl+Z pour la rétablir.
 - Liens entre pages (`@`) et rétroliens, recherche plein texte (`Ctrl K`).

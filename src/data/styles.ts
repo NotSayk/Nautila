@@ -459,6 +459,40 @@ export async function listStyles(): Promise<TextStyle[]> {
   });
 }
 
+/** Fichier de styles à partager : un ou plusieurs styles, nom et réglages (sans identifiant). */
+const STYLE_FILE = "nautila-styles";
+
+export function stylesToFile(styles: { name: string; config: StyleConfig }[]): string {
+  return JSON.stringify(
+    { format: STYLE_FILE, version: 1, styles: styles.map((s) => ({ name: s.name, config: cleanConfig(s.config) })) },
+    null,
+    2,
+  );
+}
+
+/**
+ * Styles lus dans un fichier partagé (le sien ou celui de quelqu'un d'autre) : seules les valeurs
+ * reconnues sont gardées, comme pour une synchronisation. Erreur si le fichier n'est pas un fichier de styles.
+ */
+export function stylesFromFile(text: string): { name: string; config: StyleConfig }[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("not a style file");
+  }
+  const file = raw as { format?: unknown; styles?: unknown };
+  if (!file || file.format !== STYLE_FILE || !Array.isArray(file.styles)) throw new Error("not a style file");
+  return file.styles
+    .slice(0, 100)
+    .filter((s): s is { name?: unknown; config?: unknown } => !!s && typeof s === "object")
+    .map((s) => ({
+      name:
+        (typeof s.name === "string" ? s.name.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) : "") || "Style",
+      config: cleanConfig(s.config),
+    }));
+}
+
 export async function createStyle(name: string, config: StyleConfig): Promise<string> {
   const id = crypto.randomUUID();
   const now = Date.now();
