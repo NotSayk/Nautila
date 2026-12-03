@@ -136,6 +136,7 @@ export function PrintDialog({
   ctx,
   title,
   hasStyle,
+  forced,
   onClose,
   onPrint,
 }: {
@@ -143,6 +144,11 @@ export function PrintDialog({
   title: string;
   /** La page a un style de texte (l'option correspondante n'est montrée que dans ce cas). */
   hasStyle: boolean;
+  /**
+   * Réglages imposés par la page : format et orientation d'une feuille A4, en-tête et pied de page
+   * de son style. Ils sont montrés sans pouvoir être changés ici, et ne sont pas enregistrés.
+   */
+  forced?: { paper?: Pick<PrintSettings, "format" | "orientation">; bands?: Pick<PrintSettings, "header" | "footer"> };
   onClose: () => void;
   onPrint: (settings: PrintSettings) => Promise<void>;
 }) {
@@ -186,6 +192,8 @@ export function PrintDialog({
       return next;
     });
   };
+  /** Réglages effectifs : ceux enregistrés, sauf ce que la page impose. */
+  const eff: PrintSettings = { ...s, ...forced?.paper, ...forced?.bands };
   const setBand = (band: "header" | "footer", side: keyof Band, value: string) =>
     update({ [band]: { ...s[band], [side]: value } });
 
@@ -217,14 +225,15 @@ export function PrintDialog({
       {(["left", "center", "right"] as const).map((side) => (
         <input
           key={side}
-          value={s[band][side]}
+          value={eff[band][side]}
+          disabled={!!forced?.bands}
           aria-label={`${t(band === "header" ? "printHeader" : "printFooter")} – ${t(
             side === "left" ? "alignLeft" : side === "center" ? "alignCenter" : "alignRight",
           )}`}
           placeholder={t(side === "left" ? "alignLeft" : side === "center" ? "alignCenter" : "alignRight")}
           onFocus={(e) => (lastField.current = { band, side, el: e.currentTarget })}
           onChange={(e) => setBand(band, side, e.target.value)}
-          className={`${FIELD} placeholder:text-faint ${side === "center" ? "text-center" : side === "right" ? "text-right" : ""}`}
+          className={`${FIELD} placeholder:text-faint disabled:opacity-60 ${side === "center" ? "text-center" : side === "right" ? "text-right" : ""}`}
         />
       ))}
     </div>
@@ -236,7 +245,7 @@ export function PrintDialog({
       pending.current = s;
       flush();
       onClose();
-      await onPrint(s);
+      await onPrint(eff);
     } finally {
       setBusy(false);
     }
@@ -262,7 +271,8 @@ export function PrintDialog({
             <div className="flex flex-wrap gap-2">
               <select
                 aria-label={t("printFormat")}
-                value={s.format}
+                value={eff.format}
+                disabled={!!forced?.paper}
                 onChange={(e) => update({ format: e.target.value as PaperFormat })}
                 className={`${FIELD} w-48`}
               >
@@ -277,9 +287,10 @@ export function PrintDialog({
                   <button
                     key={o}
                     role="radio"
-                    aria-checked={s.orientation === o}
+                    aria-checked={eff.orientation === o}
+                    disabled={!!forced?.paper}
                     onClick={() => update({ orientation: o })}
-                    className={`h-7 rounded px-3 ${s.orientation === o ? "bg-pop text-ink shadow-pop" : "text-muted hover:text-ink"}`}
+                    className={`h-7 rounded px-3 disabled:opacity-60 ${eff.orientation === o ? "bg-pop text-ink shadow-pop" : "text-muted hover:text-ink"}`}
                   >
                     {t(o === "portrait" ? "portrait" : "landscape")}
                   </button>
@@ -326,6 +337,7 @@ export function PrintDialog({
             </div>
           </Section>
 
+          {forced?.paper && <p className="mt-1.5 text-xs text-faint">{t("printSheetForced")}</p>}
           <Section title={t("printHeader")}>{bandRow("header")}</Section>
           <Section title={t("printFooter")}>{bandRow("footer")}</Section>
           <div className="mt-2 flex flex-wrap items-center gap-1">
@@ -342,6 +354,7 @@ export function PrintDialog({
               </button>
             ))}
           </div>
+          {forced?.bands && <p className="mt-1.5 text-xs text-faint">{t("printBandsForced")}</p>}
           <div className="mt-1">
             <Check
               label={t("bandsOnFirstPage")}
@@ -391,7 +404,7 @@ export function PrintDialog({
         <div className="flex w-[330px] shrink-0 flex-col gap-3 bg-panel p-4 max-md:w-full">
           <p className="text-xs font-medium text-muted">{t("stylePreview")}</p>
           <div className="grid min-h-0 flex-1 place-items-center overflow-hidden">
-            <SheetPreview s={s} ctx={ctx} title={title} />
+            <SheetPreview s={eff} ctx={ctx} title={title} />
           </div>
           <p className="text-xs leading-relaxed text-faint">{t("printHint")}</p>
         </div>

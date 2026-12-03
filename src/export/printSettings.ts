@@ -84,7 +84,7 @@ const num = (v: unknown, min: number, max: number, fallback: number) =>
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 const text = (v: unknown) => (typeof v === "string" ? v.slice(0, MAX_BAND) : "");
 
-function cleanBand(v: unknown, fallback: Band): Band {
+export function cleanBand(v: unknown, fallback: Band): Band {
   if (!v || typeof v !== "object") return { ...fallback };
   const b = v as Record<string, unknown>;
   return { left: text(b.left), center: text(b.center), right: text(b.right) };
@@ -205,7 +205,7 @@ export function bandPreview(template: string, ctx: BandContext, page = 1, pages 
  * Chaîne CSS sûre : guillemets et barres obliques échappés, sauts de ligne retirés, `<` codé pour
  * qu'un « </style> » saisi ne ferme pas la feuille de style, et accolades codées (voir pageRules).
  */
-const cssString = (s: string) =>
+export const cssString = (s: string) =>
   `"${s
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\\/g, "\\\\")

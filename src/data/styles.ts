@@ -1,7 +1,8 @@
 import { db } from "../db";
+import { cleanBand, cssString, type Band } from "../export/printSettings";
 
 /** Parties du texte qu'un style peut mettre en forme. */
-export const STYLE_ELEMENTS = ["title", "h1", "h2", "h3", "body", "quote"] as const;
+export const STYLE_ELEMENTS = ["title", "h1", "h2", "h3", "body", "quote", "toc"] as const;
 export type StyleElement = (typeof STYLE_ELEMENTS)[number];
 
 export type ElementStyle = {
@@ -18,7 +19,33 @@ export type ElementStyle = {
   underline?: boolean;
   uppercase?: boolean;
 };
-export type StyleConfig = Partial<Record<StyleElement, ElementStyle>>;
+/** Numérotation d'un niveau de titre (valeurs de list-style-type). */
+export const NUMBER_FORMATS = ["decimal", "upper-roman", "lower-roman", "upper-alpha", "lower-alpha"] as const;
+export type NumberFormat = (typeof NUMBER_FORMATS)[number];
+export type Numbering = {
+  h1?: NumberFormat;
+  h2?: NumberFormat;
+  h3?: NumberFormat;
+  /** Numéros imbriqués : « 1.2. » plutôt que « 2. » pour un titre 2. */
+  nested?: boolean;
+};
+
+/** Fonds de page, à la manière d'un cahier. */
+export const PAPER_PATTERNS = ["lined", "grid", "seyes", "dots"] as const;
+export type PaperPattern = (typeof PAPER_PATTERNS)[number];
+export type Paper = { pattern?: PaperPattern; color?: string };
+
+/** Légendes numérotées des images : « Figure 1 : … ». */
+export type Figures = { label: string };
+
+export type StyleConfig = Partial<Record<StyleElement, ElementStyle>> & {
+  numbering?: Numbering;
+  paper?: Paper;
+  figures?: Figures;
+  /** En-tête et pied de page des feuilles et du PDF (remplacent ceux des réglages d'impression). */
+  header?: Band;
+  footer?: Band;
+};
 
 export type TextStyle = {
   id: string;
@@ -43,6 +70,8 @@ export const STYLE_FONTS: Record<string, string> = {
   handwritten: '"Segoe Print", "Bradley Hand", Chilanka, TSCu_Comic, casual, cursive',
   comic: '"Comic Sans MS", "Comic Neue", "Chalkboard SE", cursive',
   impact: 'Impact, Haettenschweiler, "Franklin Gothic Bold", Charcoal, "Arial Narrow Bold", sans-serif',
+  helvetica: '"Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif',
+  verdana: 'Verdana, "DejaVu Sans", Geneva, Tahoma, sans-serif',
 };
 
 /** Modèles de départ proposés à la création d'un style. */
@@ -92,42 +121,171 @@ export function cleanConfig(raw: unknown): StyleConfig {
       if (typeof s[flag] === "boolean") clean[flag] = s[flag] as boolean;
     if (Object.keys(clean).length > 0) out[el] = clean;
   }
+  const r = raw as Record<string, unknown>;
+  if (r.numbering && typeof r.numbering === "object") {
+    const n = r.numbering as Record<string, unknown>;
+    const numbering: Numbering = {};
+    for (const level of ["h1", "h2", "h3"] as const)
+      if (NUMBER_FORMATS.includes(n[level] as NumberFormat)) numbering[level] = n[level] as NumberFormat;
+    if (n.nested === true) numbering.nested = true;
+    if (numbering.h1 || numbering.h2 || numbering.h3) out.numbering = numbering;
+  }
+  if (r.paper && typeof r.paper === "object") {
+    const p = r.paper as Record<string, unknown>;
+    const paper: Paper = {};
+    if (PAPER_PATTERNS.includes(p.pattern as PaperPattern)) paper.pattern = p.pattern as PaperPattern;
+    if (typeof p.color === "string" && HEX.test(p.color)) paper.color = p.color;
+    if (paper.pattern || paper.color) out.paper = paper;
+  }
+  if (r.figures && typeof r.figures === "object") {
+    const label = (r.figures as Record<string, unknown>).label;
+    out.figures = { label: typeof label === "string" ? label.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 40) : "" };
+  }
+  for (const band of ["header", "footer"] as const) {
+    if (!r[band] || typeof r[band] !== "object") continue;
+    const clean = cleanBand(r[band], { left: "", center: "", right: "" });
+    if (clean.left || clean.center || clean.right) out[band] = clean;
+  }
   return out;
 }
 
-/** Sélecteurs CSS de chaque partie, dans l'éditeur. */
-const EDITOR_SELECTORS: Record<StyleElement, string[]> = {
-  title: [".page-title"],
-  // Le niveau 1 est la valeur par défaut : BlockNote n'écrit alors pas d'attribut data-level.
-  h1: [
-    '.bn-editor .bn-block-content[data-content-type="heading"]:not([data-level])',
-    '.bn-editor .bn-block-content[data-content-type="heading"][data-level="1"]',
-  ],
-  h2: ['.bn-editor .bn-block-content[data-content-type="heading"][data-level="2"]'],
-  h3: ['.bn-editor .bn-block-content[data-content-type="heading"][data-level="3"]'],
-  body: [".bn-editor"],
-  quote: ['.bn-editor .bn-block-content[data-content-type="quote"] blockquote'],
+/** En-tête et pied de page imposés par un style ; null s'il n'en définit aucun. */
+export function styleBands(config: StyleConfig | undefined): { header: Band; footer: Band } | null {
+  if (!config?.header && !config?.footer) return null;
+  const empty = { left: "", center: "", right: "" };
+  return { header: config.header ?? empty, footer: config.footer ?? empty };
+}
+
+/**
+ * Où s'appliquent les réglages d'un style : chaque partie du texte, plus l'élément qui porte les
+ * compteurs (titres et figures) et le fond de page. Une chaîne vide désigne l'élément de la portée.
+ */
+export type StyleTargets = {
+  elements: Record<StyleElement, string[]>;
+  /** Élément qui contient tout le texte : les compteurs y repartent de zéro. */
+  root: string[];
+  /** Élément qui reçoit le fond de page. */
+  paper: string[];
+  /** Éléments au fond opaque à rendre transparents pour laisser voir le fond de page. */
+  paperClear: string[];
+  /** Entrées du sommaire (avec un attribut data-level), numérotées comme les titres. */
+  tocEntries: string[];
+  /** Texte des titres, où s'insère leur numéro. */
+  headings: Record<"h1" | "h2" | "h3", string[]>;
+  /** Légendes des images. */
+  captions: string[];
 };
 
-/** Sélecteurs de l'aperçu de la fenêtre des styles. */
-export const PREVIEW_SELECTORS: Record<StyleElement, string[]> = {
-  title: [".sp-title"],
-  h1: [".sp-h1"],
-  h2: [".sp-h2"],
-  h3: [".sp-h3"],
-  body: [".sp-body"],
-  quote: [".sp-quote"],
+/** Titre de niveau `n` dans BlockNote (le niveau 1 n'a pas d'attribut data-level). */
+const bnHeading = (n: 1 | 2 | 3) =>
+  n === 1
+    ? [
+        '.bn-editor .bn-block-content[data-content-type="heading"]:not([data-level])',
+        '.bn-editor .bn-block-content[data-content-type="heading"][data-level="1"]',
+      ]
+    : [`.bn-editor .bn-block-content[data-content-type="heading"][data-level="${n}"]`];
+
+/** Dans l'éditeur. */
+export const EDITOR_SELECTORS: StyleTargets = {
+  elements: {
+    title: [".page-title"],
+    h1: bnHeading(1),
+    h2: bnHeading(2),
+    h3: bnHeading(3),
+    body: [".bn-editor"],
+    quote: ['.bn-editor .bn-block-content[data-content-type="quote"] blockquote'],
+    toc: [".bn-editor .toc button"],
+  },
+  root: [".bn-editor"],
+  paper: [""],
+  paperClear: [".bn-container", ".bn-editor"],
+  tocEntries: [".bn-editor .toc button"],
+  headings: {
+    h1: bnHeading(1).map((x) => `${x} > .bn-inline-content`),
+    h2: bnHeading(2).map((x) => `${x} > .bn-inline-content`),
+    h3: bnHeading(3).map((x) => `${x} > .bn-inline-content`),
+  },
+  captions: ['.bn-editor [data-content-type="image"] .bn-file-caption'],
 };
 
-/** Sélecteurs du document exporté (HTML autonome, impression et PDF ; voir src/export/html.ts). */
-export const EXPORT_SELECTORS: Record<StyleElement, string[]> = {
-  title: [".page h1.title"],
-  h1: [".page .h1"],
-  h2: [".page .h2"],
-  h3: [".page .h3"],
-  body: [".page"],
-  quote: [".page blockquote"],
+/** Dans l'aperçu de la fenêtre des styles. */
+export const PREVIEW_SELECTORS: StyleTargets = {
+  elements: {
+    title: [".sp-title"],
+    h1: [".sp-h1"],
+    h2: [".sp-h2"],
+    h3: [".sp-h3"],
+    body: [".sp-body"],
+    quote: [".sp-quote"],
+    toc: [".sp-toc span"],
+  },
+  root: [".sp-body"],
+  paper: [""],
+  paperClear: [],
+  tocEntries: [".sp-toc span"],
+  headings: { h1: [".sp-h1"], h2: [".sp-h2"], h3: [".sp-h3"] },
+  captions: [".sp-caption"],
 };
+
+/** Dans le document exporté (HTML autonome, impression et PDF ; voir src/export/html.ts). */
+export const EXPORT_SELECTORS: StyleTargets = {
+  elements: {
+    title: [".page h1.title"],
+    h1: [".page .h1"],
+    h2: [".page .h2"],
+    h3: [".page .h3"],
+    body: [".page"],
+    quote: [".page blockquote"],
+    toc: [".page .toc a"],
+  },
+  root: [".page"],
+  paper: [".page"],
+  paperClear: [],
+  tocEntries: [".page .toc a"],
+  headings: { h1: [".page .h1"], h2: [".page .h2"], h3: [".page .h3"] },
+  captions: [".page figure.image figcaption"],
+};
+
+/** Motifs des fonds de page : traits discrets, lisibles en thème clair comme sombre. */
+const PAPER_CSS: Record<PaperPattern, { image: string[]; size: string[] }> = {
+  lined: {
+    image: ["linear-gradient(to bottom, transparent calc(100% - 1px), rgba(59, 130, 246, 0.3) 0)"],
+    size: ["100% 8mm"],
+  },
+  grid: {
+    image: [
+      "linear-gradient(to bottom, rgba(59, 130, 246, 0.22) 1px, transparent 0)",
+      "linear-gradient(to right, rgba(59, 130, 246, 0.22) 1px, transparent 0)",
+    ],
+    size: ["5mm 5mm", "5mm 5mm"],
+  },
+  seyes: {
+    image: [
+      "linear-gradient(to bottom, rgba(99, 102, 241, 0.42) 1px, transparent 0)",
+      "linear-gradient(to bottom, rgba(99, 102, 241, 0.16) 1px, transparent 0)",
+      "linear-gradient(to right, rgba(99, 102, 241, 0.22) 1px, transparent 0)",
+    ],
+    size: ["8mm 8mm", "2mm 2mm", "8mm 8mm"],
+  },
+  dots: {
+    image: ["radial-gradient(circle at 1px 1px, rgba(120, 113, 108, 0.5) 1px, transparent 1.5px)"],
+    size: ["5mm 5mm"],
+  },
+};
+
+/** Numéro d'un titre de niveau `n` selon la numérotation choisie ; null s'il n'est pas numéroté. */
+export function headingNumber(numbering: Numbering, n: 1 | 2 | 3): string | null {
+  const own = numbering[`h${n}` as const];
+  if (!own) return null;
+  const parts: string[] = [];
+  if (numbering.nested)
+    for (let i = 1; i < n; i++) {
+      const format = numbering[`h${i}` as "h1" | "h2"];
+      if (format) parts.push(`counter(nt-h${i}, ${format}) "."`);
+    }
+  parts.push(`counter(nt-h${n}, ${own}) ". "`);
+  return parts.join(" ");
+}
 
 /** BlockNote règle la taille des titres par la variable `--level` : elle est redéfinie avec la taille choisie. */
 const isHeading = (el: StyleElement) => el === "h1" || el === "h2" || el === "h3";
@@ -139,12 +297,15 @@ const isHeading = (el: StyleElement) => el === "h1" || el === "h2" || el === "h3
 export function styleCss(
   config: StyleConfig,
   scope: string,
-  selectors = EDITOR_SELECTORS,
+  targets: StyleTargets = EDITOR_SELECTORS,
   /** Pour l'export, où la police de la page est écrite dans un attribut style. */
   important = false,
 ): string {
   const clean = cleanConfig(config);
   const rules: string[] = [];
+  const sel = (list: string[]) => list.map((x) => (x ? `${scope} ${x}` : scope)).join(", ");
+  const rule = (list: string[], decl: string[]) =>
+    rules.push(`${sel(list)} { ${decl.map((d) => (important ? `${d} !important` : d)).join("; ")}; }`);
   for (const el of STYLE_ELEMENTS) {
     const s = clean[el];
     if (!s) continue;
@@ -164,8 +325,50 @@ export function styleCss(
       decl.push("text-decoration: underline", "text-underline-offset: 0.18em", "text-decoration-thickness: 0.08em");
     if (s.uppercase) decl.push("text-transform: uppercase", "letter-spacing: 0.03em");
     if (decl.length === 0) continue;
-    const sel = selectors[el].map((x) => `${scope} ${x}`).join(", ");
-    rules.push(`${sel} { ${decl.map((d) => (important ? `${d} !important` : d)).join("; ")}; }`);
+    rule(targets.elements[el], decl);
+  }
+
+  // Compteurs des titres et des figures : remis à zéro au début du texte.
+  const numbering = clean.numbering;
+  if (numbering || clean.figures) rule(targets.root, ["counter-reset: nt-h1 nt-h2 nt-h3 nt-fig"]);
+  if (numbering)
+    for (const n of [1, 2, 3] as const) {
+      const below = [2, 3].filter((m) => m > n).map((m) => `nt-h${m} 0`);
+      // counter-set (et non counter-reset) : les titres sont dans des blocs imbriqués, une remise
+      // à zéro créerait un nouveau compteur limité au bloc.
+      rule(targets.elements[`h${n}`], [`counter-increment: nt-h${n}`, ...(below.length ? [`counter-set: ${below.join(" ")}`] : [])]);
+      const content = headingNumber(numbering, n);
+      if (content) rules.push(`${sel(targets.headings[`h${n}`].map((x) => `${x}::before`))} { content: ${content}; }`);
+    }
+  if (numbering) {
+    // Le sommaire reprend les mêmes numéros, avec ses propres compteurs (il peut être placé n'importe où).
+    const toc = (x: string) => x.replace(/ (button|a|span)$/, "");
+    rule(targets.tocEntries.map(toc), ["counter-reset: nt-h1 nt-h2 nt-h3"]);
+    for (const n of [1, 2, 3] as const) {
+      const below = [2, 3].filter((m) => m > n).map((m) => `nt-h${m} 0`);
+      const entries = targets.tocEntries.map((x) => `${x}[data-level="${n}"]`);
+      rule(entries, [`counter-increment: nt-h${n}`, ...(below.length ? [`counter-set: ${below.join(" ")}`] : [])]);
+      const content = headingNumber(numbering, n);
+      if (content) rules.push(`${sel(entries.map((x) => `${x}::before`))} { content: ${content}; }`);
+    }
+  }
+  if (clean.figures) {
+    rule(targets.captions, ["counter-increment: nt-fig"]);
+    const label = clean.figures.label.trim();
+    rules.push(
+      `${sel(targets.captions.map((x) => `${x}::before`))} { content: ${label ? `${cssString(label)} " " ` : ""}counter(nt-fig) " : "; font-weight: 600; }`,
+    );
+  }
+  if (clean.paper) {
+    const decl: string[] = [];
+    if (clean.paper.color) decl.push(`background-color: ${clean.paper.color}`);
+    if (clean.paper.pattern) {
+      const p = PAPER_CSS[clean.paper.pattern];
+      decl.push(`background-image: ${p.image.join(", ")}`, `background-size: ${p.size.join(", ")}`);
+    }
+    decl.push("-webkit-print-color-adjust: exact", "print-color-adjust: exact");
+    rule(targets.paper, decl);
+    if (targets.paperClear.length) rule(targets.paperClear, ["background: transparent"]);
   }
   return rules.join("\n");
 }

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   createStyle,
   deleteStyle,
+  NUMBER_FORMATS,
+  PAPER_PATTERNS,
   PREVIEW_SELECTORS,
   setDefaultStyle,
   STYLE_ELEMENTS,
@@ -11,6 +13,8 @@ import {
   styleCss,
   updateStyle,
   type ElementStyle,
+  type NumberFormat,
+  type PaperPattern,
   type StyleConfig,
   type StyleElement,
   type TextStyle,
@@ -27,6 +31,7 @@ const ELEMENT_LABEL: Record<StyleElement, Key> = {
   h3: "elH3",
   body: "elBody",
   quote: "elQuote",
+  toc: "elToc",
 };
 
 const FONT_LABEL: Record<string, Key> = {
@@ -41,7 +46,24 @@ const FONT_LABEL: Record<string, Key> = {
   handwritten: "sfHandwritten",
   comic: "sfComic",
   impact: "sfImpact",
+  helvetica: "sfHelvetica",
+  verdana: "sfVerdana",
 };
+
+const NUMBER_LABEL: Record<NumberFormat, string> = {
+  decimal: "1, 2, 3",
+  "upper-roman": "I, II, III",
+  "lower-roman": "i, ii, iii",
+  "upper-alpha": "A, B, C",
+  "lower-alpha": "a, b, c",
+};
+const PAPER_LABEL: Record<PaperPattern, Key> = {
+  lined: "paperLined",
+  grid: "paperGrid",
+  seyes: "paperSeyes",
+  dots: "paperDots",
+};
+const SIDE_LABEL = { left: "alignLeft", center: "alignCenter", right: "alignRight" } as const;
 
 const PRESET_LABEL: Record<keyof typeof STYLE_PRESETS, Key> = {
   colorful: "presetColorful",
@@ -206,7 +228,158 @@ function Preview({ config }: { config: StyleConfig }) {
         <p className="mt-1">{t("previewBody2")}</p>
         <p className="sp-h3 mt-3 text-[1.25em] font-semibold leading-tight">{t("elH3")}</p>
         <p className="sp-quote mt-2 border-l-[3px] border-current pl-3">{t("previewQuote")}</p>
+        <div className="mt-3 flex items-end gap-3">
+          <div className="h-12 w-20 shrink-0 rounded bg-[linear-gradient(135deg,#bfdbfe,#c4b5fd)]" />
+          <p className="sp-caption text-[0.875em] text-muted">{t("previewCaption")}</p>
+        </div>
+        <div className="sp-toc mt-3 flex flex-col text-[0.9em] text-muted">
+          <span data-level="1" className="underline decoration-line underline-offset-4">
+            {t("elH1")}
+          </span>
+          <span data-level="2" className="pl-5 underline decoration-line underline-offset-4">
+            {t("elH2")}
+          </span>
+        </div>
       </div>
+    </div>
+  );
+}
+
+const SELECT = "h-7 rounded-md bg-hover px-1.5";
+
+/** Réglages du style hors des parties du texte : numérotation, fond, légendes, en-tête et pied de page. */
+function StyleExtras({ config, onChange }: { config: StyleConfig; onChange: (next: StyleConfig) => void }) {
+  const t = useT();
+  const numbering = config.numbering ?? {};
+  const set = <K extends "numbering" | "paper" | "figures" | "header" | "footer">(key: K, value: StyleConfig[K] | null) => {
+    const next = { ...config };
+    if (value === null) delete next[key];
+    else next[key] = value;
+    onChange(next);
+  };
+  const setNumbering = (patch: Partial<typeof numbering>) => {
+    const next = { ...numbering, ...patch };
+    for (const k of Object.keys(next) as (keyof typeof next)[]) if (!next[k]) delete next[k];
+    set("numbering", next.h1 || next.h2 || next.h3 ? next : null);
+  };
+  const paper = config.paper ?? {};
+  const setPaper = (patch: Partial<typeof paper>) => {
+    const next = { ...paper, ...patch };
+    for (const k of Object.keys(next) as (keyof typeof next)[]) if (!next[k]) delete next[k];
+    set("paper", next.pattern || next.color ? next : null);
+  };
+  const band = (key: "header" | "footer") => {
+    const value = config[key] ?? { left: "", center: "", right: "" };
+    return (
+      <div className="grid grid-cols-3 gap-1.5">
+        {(["left", "center", "right"] as const).map((side) => (
+          <input
+            key={side}
+            value={value[side]}
+            maxLength={200}
+            aria-label={`${t(key === "header" ? "printHeader" : "printFooter")} – ${t(SIDE_LABEL[side])}`}
+            placeholder={t(SIDE_LABEL[side])}
+            onChange={(e) => {
+              const next = { ...value, [side]: e.target.value };
+              set(key, next.left || next.center || next.right ? next : null);
+            }}
+            className={`h-7 min-w-0 rounded-md bg-hover px-2 placeholder:text-faint ${side === "center" ? "text-center" : side === "right" ? "text-right" : ""}`}
+          />
+        ))}
+      </div>
+    );
+  };
+  return (
+    <div className="mt-5 flex flex-col gap-4">
+      <section>
+        <p className="mb-1.5 text-xs font-medium text-muted">{t("stNumbering")}</p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {(["h1", "h2", "h3"] as const).map((level) => (
+            <label key={level} className="flex items-center gap-1.5">
+              {t(ELEMENT_LABEL[level])}
+              <select
+                value={numbering[level] ?? ""}
+                onChange={(e) => setNumbering({ [level]: (e.target.value || undefined) as NumberFormat | undefined })}
+                className={SELECT}
+              >
+                <option value="">{t("numNone")}</option>
+                {NUMBER_FORMATS.map((f) => (
+                  <option key={f} value={f}>
+                    {NUMBER_LABEL[f]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={!!numbering.nested}
+              onChange={(e) => setNumbering({ nested: e.target.checked })}
+              className="size-4 accent-(--color-accent)"
+            />
+            {t("numNested")}
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <p className="mb-1.5 text-xs font-medium text-muted">{t("stPaper")}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label={t("stPaper")}
+            value={paper.pattern ?? ""}
+            onChange={(e) => setPaper({ pattern: (e.target.value || undefined) as PaperPattern | undefined })}
+            className={`${SELECT} w-52`}
+          >
+            <option value="">{t("paperNone")}</option>
+            {PAPER_PATTERNS.map((p) => (
+              <option key={p} value={p}>
+                {t(PAPER_LABEL[p])}
+              </option>
+            ))}
+          </select>
+          <span className="flex items-center gap-1.5 text-muted">
+            {t("paperColor")}
+            <ColorField label={t("paperColor")} value={paper.color} onChange={(color) => setPaper({ color: color ?? undefined })} />
+          </span>
+        </div>
+      </section>
+
+      <section>
+        <p className="mb-1.5 text-xs font-medium text-muted">{t("stFigures")}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={!!config.figures}
+              onChange={(e) => set("figures", e.target.checked ? { label: t("figDefault") } : null)}
+              className="size-4 accent-(--color-accent)"
+            />
+            {t("figNumbered")}
+          </label>
+          {config.figures && (
+            <label className="flex items-center gap-1.5 text-muted">
+              {t("figLabel")}
+              <input
+                value={config.figures.label}
+                maxLength={40}
+                onChange={(e) => set("figures", { label: e.target.value })}
+                className="h-7 w-32 rounded-md bg-hover px-2 text-ink"
+              />
+            </label>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <p className="mb-1.5 text-xs font-medium text-muted">{t("stBands")}</p>
+        <div className="flex flex-col gap-1.5">
+          {band("header")}
+          {band("footer")}
+        </div>
+        <p className="mt-1 text-xs text-faint">{t("stBandsHelp")}</p>
+      </section>
     </div>
   );
 }
@@ -363,6 +536,8 @@ export function StylesDialog() {
                 />
               ))}
             </div>
+
+            <StyleExtras config={draft.config} onChange={(config) => edit({ config })} />
 
             <p className="mb-2 mt-5 text-xs font-medium text-muted">{t("stylePreview")}</p>
             <Preview config={draft.config} />

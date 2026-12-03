@@ -4,6 +4,9 @@ import { createPage, duplicatePage, listPages, updatePageMeta } from "./pages";
 import {
   cleanConfig,
   createStyle,
+  EXPORT_SELECTORS,
+  headingNumber,
+  styleBands,
   deleteStyle,
   listStyles,
   pageStyle,
@@ -52,6 +55,41 @@ describe("styleCss", () => {
   it("ignore les valeurs injectées", () => {
     const css = styleCss({ h1: { color: "red} body{display:none" } } as never, ".scope");
     expect(css).toBe("");
+  });
+
+  it("numérote les titres avec des compteurs, imbriqués si demandé", () => {
+    const css = styleCss({ numbering: { h1: "upper-roman", h2: "decimal", nested: true } }, ".scope");
+    expect(css).toContain(".scope .bn-editor { counter-reset: nt-h1 nt-h2 nt-h3 nt-fig; }");
+    expect(css).toContain("counter-increment: nt-h1; counter-set: nt-h2 0 nt-h3 0");
+    expect(css).toContain('content: counter(nt-h1, upper-roman) ". "');
+    expect(css).toContain('content: counter(nt-h1, upper-roman) "." counter(nt-h2, decimal) ". "');
+    expect(css).not.toContain("counter(nt-h3");
+    expect(headingNumber({ h2: "lower-alpha" }, 2)).toBe('counter(nt-h2, lower-alpha) ". "');
+    expect(headingNumber({ h2: "lower-alpha" }, 1)).toBeNull();
+  });
+
+  it("numérote les légendes et pose le fond de page", () => {
+    const css = styleCss(
+      { figures: { label: 'Fig"} body{x' }, paper: { pattern: "seyes", color: "#fffbeb" } },
+      ".scope",
+      EXPORT_SELECTORS,
+    );
+    expect(css).toContain('.scope .page figure.image figcaption::before { content: "Fig\\"\\7d  body\\7b x" " " counter(nt-fig) " : "');
+    expect(css).toMatch(/\.scope \.page \{ background-color: #fffbeb; background-image: linear-gradient/);
+    expect(css).toContain("print-color-adjust: exact");
+  });
+
+  it("garde l'en-tête et le pied de page d'un style", () => {
+    const config = cleanConfig({ footer: { center: "{page} / {pages}", right: 3 }, header: { left: "" } });
+    expect(config).toEqual({ footer: { left: "", center: "{page} / {pages}", right: "" } });
+    expect(styleBands(config)).toEqual({
+      header: { left: "", center: "", right: "" },
+      footer: { left: "", center: "{page} / {pages}", right: "" },
+    });
+    expect(styleBands({})).toBeNull();
+    expect(cleanConfig({ numbering: { h1: "evil", h2: "decimal" }, paper: { pattern: "x" } })).toEqual({
+      numbering: { h2: "decimal" },
+    });
   });
 
   it("donne une classe sûre", () => {

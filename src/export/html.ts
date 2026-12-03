@@ -522,7 +522,7 @@ function renderToc(ctx: Ctx): string {
   const top = Math.min(...ctx.headings.map((h) => h.level));
   const links = ctx.headings
     .map(
-      (h) => `<a href="#${anchorId(h.id)}" style="padding-left:${(h.level - top) * 1.4}em">${escapeHtml(h.text)}</a>`,
+      (h) => `<a href="#${anchorId(h.id)}" data-level="${h.level}" style="padding-left:${(h.level - top) * 1.4}em">${escapeHtml(h.text)}</a>`,
     )
     .join("");
   return `<nav class="toc" aria-label="${escapeHtml(ctx.t("toc"))}">${links}</nav>`;

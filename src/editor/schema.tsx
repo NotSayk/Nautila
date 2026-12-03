@@ -259,6 +259,7 @@ const TableOfContents = createReactBlockSpec(
           {headings.map((h) => (
             <button
               key={h.id}
+              data-level={h.level}
               style={{ paddingLeft: 6 + (h.level - top) * 20 }}
               onClick={() =>
                 document

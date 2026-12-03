@@ -59,7 +59,7 @@ import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle,
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
 import { IconPicker } from "./IconPicker";
-import { EXPORT_SELECTORS, pageStyle, styleCss, styleScope } from "../data/styles";
+import { EXPORT_SELECTORS, pageStyle, styleBands, styleCss, styleScope } from "../data/styles";
 import { printCss, type BandContext, type PrintSettings } from "../export/printSettings";
 import { PrintDialog } from "./PrintDialog";
 import { moveToTrash } from "./actions";
@@ -736,6 +736,7 @@ export function PageView({ id }: { id: string }) {
             ctx={bandContext()}
             title={title || t("untitled")}
             hasStyle={!!textStyle}
+            forced={{ bands: styleBands(textStyle?.config) ?? undefined }}
             onClose={() => setPrintOpen(false)}
             onPrint={exportPdf}
           />
