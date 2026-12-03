@@ -14,8 +14,10 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Code coloré dans 81 langages. Bouton « copier » en haut à droite des blocs de code, citations et encadrés.
 - Images : rotation, rognage, image à gauche ou à droite avec le texte autour ; « Ajouter les légendes »
   (menu « … ») légende toutes les images, numérotées « Figure 1 : … » par le style.
-- Dessin par-dessus le texte (crayon en haut de la page) : stylo, surligneur, flèches, gomme. Chaque trait
-  suit le bloc près duquel il a été tracé ; il est synchronisé et repris dans l'export HTML et PDF.
+- Dessin par-dessus le texte (crayon en haut de la page) : stylo, surligneur, flèches, formes
+  (trait droit, rectangle, ellipse, triangle ; Maj pour une forme régulière), gomme. Chaque trait suit le bloc
+  près duquel il a été tracé ; il est synchronisé et repris dans l'export HTML et PDF. La barre de dessin se
+  déplace par sa poignée (double-clic pour la remettre en bas).
 - Police et taille d'un morceau de texte choisies dans la barre de mise en forme (menus « Police » et
   « Taille », à côté du type de bloc), reprises dans l'export.
 - Blocs synchronisés, citations BibTeX et bibliographie, équations numérotées.

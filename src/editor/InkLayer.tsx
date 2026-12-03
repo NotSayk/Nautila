@@ -1,4 +1,20 @@
-import { Check, Eraser, Highlighter, MoveUpRight, Palette, Pen, Redo2, Trash2, Undo2 } from "lucide-react";
+import {
+  Check,
+  Circle,
+  Eraser,
+  GripVertical,
+  Highlighter,
+  Slash,
+  MoveUpRight,
+  Palette,
+  Pen,
+  Redo2,
+  Shapes,
+  Square,
+  Trash2,
+  Triangle,
+  Undo2,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Y from "yjs";
@@ -7,15 +23,18 @@ import { confirmDialog } from "../views/dialogs";
 import {
   arrowHead,
   cleanStroke,
+  constrainShape,
   hitStroke,
   INK_COLORS,
   INK_PALETTE,
   INK_WIDTH,
   inkArray,
+  inkPath,
+  isShape,
   nearestBlock,
   simplify,
   strokeAttrs,
-  strokePath,
+  type InkShape,
   type InkStroke,
   type InkTool,
 } from "./ink";
@@ -26,6 +45,30 @@ type Tool = InkTool | "eraser";
 type Live = { tool: InkTool; color: string; points: number[] };
 
 const ERASER_RADIUS = 8;
+/** Position de la barre de dessin choisie par l'utilisateur (absente : en bas, au centre). */
+const BAR_KEY = "nautila:ink-toolbar";
+type BarPos = { x: number; y: number };
+
+function readBarPos(): BarPos | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(BAR_KEY) ?? "null") as unknown;
+    if (v && typeof v === "object" && Number.isFinite((v as BarPos).x) && Number.isFinite((v as BarPos).y))
+      return v as BarPos;
+  } catch {
+    // Valeur abîmée : position par défaut.
+  }
+  return null;
+}
+
+/** Garde la barre entièrement visible. */
+function clampBar(pos: BarPos, el: HTMLElement | null): BarPos {
+  const w = el?.offsetWidth ?? 0;
+  const h = el?.offsetHeight ?? 0;
+  return {
+    x: Math.round(Math.max(4, Math.min(pos.x, window.innerWidth - w - 4))),
+    y: Math.round(Math.max(4, Math.min(pos.y, window.innerHeight - h - 4))),
+  };
+}
 
 /** Position des blocs de premier niveau, relative au calque (sans l'échelle d'affichage des feuilles). */
 function measureBlocks(layer: Element): Map<string, Box> {
@@ -53,12 +96,21 @@ function sameLayout(a: Map<string, Box>, b: Map<string, Box>) {
   if (a.size !== b.size) return false;
   for (const [id, r] of a) {
     const o = b.get(id);
-    if (!o || Math.abs(o.x - r.x) > 0.5 || Math.abs(o.y - r.y) > 0.5 || Math.abs(o.height - r.height) > 0.5) return false;
+    if (!o || Math.abs(o.x - r.x) > 0.5 || Math.abs(o.y - r.y) > 0.5 || Math.abs(o.height - r.height) > 0.5)
+      return false;
   }
   return true;
 }
 
-function StrokePaths({ stroke, x, y }: { stroke: Pick<InkStroke, "tool" | "color" | "width" | "points">; x: number; y: number }) {
+function StrokePaths({
+  stroke,
+  x,
+  y,
+}: {
+  stroke: Pick<InkStroke, "tool" | "color" | "width" | "points">;
+  x: number;
+  y: number;
+}) {
   const a = strokeAttrs(stroke as InkStroke);
   const common = {
     fill: "none",
@@ -69,8 +121,11 @@ function StrokePaths({ stroke, x, y }: { stroke: Pick<InkStroke, "tool" | "color
     opacity: a.opacity,
   };
   return (
-    <g transform={`translate(${x} ${y})`} style={stroke.tool === "highlighter" ? { mixBlendMode: "multiply" } : undefined}>
-      <path d={strokePath(stroke.points)} {...common} />
+    <g
+      transform={`translate(${x} ${y})`}
+      style={stroke.tool === "highlighter" ? { mixBlendMode: "multiply" } : undefined}
+    >
+      <path d={inkPath(stroke)} {...common} />
       {stroke.tool === "arrow" && <path d={arrowHead(stroke.points, stroke.width)} {...common} />}
     </g>
   );
@@ -87,8 +142,11 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
   const [layout, setLayout] = useState<Map<string, Box>>(new Map());
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState<string>(INK_COLORS[0]);
-  /** Nuancier ouvert au-dessus de la barre. */
-  const [palette, setPalette] = useState(false);
+  /** Nuancier ou choix des formes, ouvert au-dessus de la barre. */
+  const [popup, setPopup] = useState<"palette" | "shapes" | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [barPos, setBarPos] = useState<BarPos | null>(readBarPos);
+  const dragBar = useRef<{ dx: number; dy: number; id: number } | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const drawing = useRef<Live | null>(null);
   const erasing = useRef(false);
@@ -99,7 +157,13 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
 
   useEffect(() => {
     if (!ink) return setStrokes([]);
-    const read = () => setStrokes(ink.toArray().map(cleanStroke).filter((s): s is InkStroke => !!s));
+    const read = () =>
+      setStrokes(
+        ink
+          .toArray()
+          .map(cleanStroke)
+          .filter((s): s is InkStroke => !!s),
+      );
     read();
     ink.observe(read);
     return () => ink.unobserve(read);
@@ -156,6 +220,42 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
     return () => window.removeEventListener("keydown", onKey, true);
   }, [active, undo, onDone]);
 
+  // La barre déplacée reste dans la fenêtre (rotation du téléphone, fenêtre réduite).
+  useLayoutEffect(() => {
+    if (!active || !barPos) return;
+    const fit = () => setBarPos((p) => (p ? clampBar(p, bar.current) : p));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [active, !!barPos]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onGripDown = (e: React.PointerEvent<HTMLElement>) => {
+    const r = bar.current?.getBoundingClientRect();
+    if (!r || e.button > 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragBar.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+    setBarPos({ x: r.left, y: r.top });
+  };
+  const onGripMove = (e: React.PointerEvent<HTMLElement>) => {
+    const d = dragBar.current;
+    if (!d || d.id !== e.pointerId) return;
+    setBarPos(clampBar({ x: e.clientX - d.dx, y: e.clientY - d.dy }, bar.current));
+  };
+  const onGripUp = () => {
+    if (!dragBar.current) return;
+    dragBar.current = null;
+    setBarPos((p) => {
+      if (p) localStorage.setItem(BAR_KEY, JSON.stringify(p));
+      return p;
+    });
+  };
+  /** Double-clic sur la poignée : la barre revient en bas. */
+  const resetBar = () => {
+    localStorage.removeItem(BAR_KEY);
+    setBarPos(null);
+  };
+
   /** Point du pointeur, en pixels du calque (avant mise à l'échelle). */
   const point = (e: React.PointerEvent) => {
     const el = layer.current!;
@@ -197,13 +297,18 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
     }
     const d = drawing.current;
     if (!d) return;
-    const events = e.nativeEvent.getCoalescedEvents?.() ?? [];
-    const list = events.length ? events : [e.nativeEvent];
     let points = d.points;
-    for (const ev of list) {
-      const [x, y] = point({ clientX: ev.clientX, clientY: ev.clientY } as React.PointerEvent);
-      // Flèche : un segment droit, du point de départ au pointeur.
-      points = d.tool === "arrow" ? [points[0], points[1], x, y] : [...points, x, y];
+    if (d.tool === "arrow" || isShape(d.tool)) {
+      // Flèche et formes : du point de départ au pointeur (Maj : forme régulière).
+      let [x, y] = point(e);
+      if (e.shiftKey && isShape(d.tool)) [x, y] = constrainShape(d.tool, points[0], points[1], x, y);
+      points = [points[0], points[1], x, y];
+    } else {
+      const events = e.nativeEvent.getCoalescedEvents?.() ?? [];
+      for (const ev of events.length ? events : [e.nativeEvent]) {
+        const [x, y] = point({ clientX: ev.clientX, clientY: ev.clientY } as React.PointerEvent);
+        points = [...points, x, y];
+      }
     }
     drawing.current = { ...d, points };
     setLive(drawing.current);
@@ -228,8 +333,13 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
       width: INK_WIDTH[d.tool],
       points: simplify(relative),
     };
-    // Flèche réduite à un clic : rien à dessiner.
-    if (d.tool === "arrow" && Math.hypot(relative[2] - relative[0], relative[3] - relative[1]) < 4) return;
+    // Flèche ou forme réduite à un clic : rien à dessiner.
+    if (d.tool === "arrow" || isShape(d.tool)) {
+      if (relative.length < 4) return;
+      const w = Math.abs(relative[2] - relative[0]);
+      const h = Math.abs(relative[3] - relative[1]);
+      if (d.tool === "arrow" || d.tool === "line" ? Math.hypot(w, h) < 4 : w < 4 && h < 4) return;
+    }
     ink.push([stroke]);
   };
 
@@ -243,14 +353,31 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
     ["pen", <Pen size={17} />, t("drawPen")],
     ["highlighter", <Highlighter size={17} />, t("drawHighlighter")],
     ["arrow", <MoveUpRight size={17} />, t("drawArrow")],
-    ["eraser", <Eraser size={17} />, t("drawEraser")],
   ];
+  const shapes: [InkShape, React.ReactNode, string][] = [
+    ["line", <Slash size={17} />, t("drawLine")],
+    ["rect", <Square size={17} />, t("drawRect")],
+    ["ellipse", <Circle size={17} />, t("drawEllipse")],
+    ["triangle", <Triangle size={17} />, t("drawTriangle")],
+  ];
+  const choose = (id: Tool) => {
+    setTool(id);
+    // Le surligneur commence en jaune, les autres outils en rouge.
+    if (id === "highlighter") setColor(INK_COLORS[4]);
+    else if (id !== "eraser" && color === INK_COLORS[4]) setColor(INK_COLORS[0]);
+  };
   /** Choisit une couleur ; l'outil gomme repasse au stylo. Un clic dans le nuancier le referme. */
-  const pick = (c: string, closePalette: boolean) => {
+  const pick = (c: string, closePopup: boolean) => {
     setColor(c);
     if (tool === "eraser") setTool("pen");
-    if (closePalette) setPalette(false);
+    if (closePopup) setPopup(null);
   };
+  const toggle = (which: "palette" | "shapes") => setPopup((v) => (v === which ? null : which));
+  const shapeActive = tool !== "eraser" && isShape(tool);
+  const shapeIcon = shapes.find(([id]) => id === tool)?.[1];
+  // Barre remontée en haut de l'écran : les fenêtres s'ouvrent en dessous.
+  const below = !!barPos && barPos.y < 300;
+  const popupPlace = below ? "top-full mt-2" : "bottom-full mb-2";
   const button = "grid size-8 place-items-center rounded-md text-muted hover:bg-hover disabled:opacity-40";
 
   return (
@@ -275,16 +402,21 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
       {active &&
         createPortal(
           <div
+            ref={bar}
             role="toolbar"
             aria-label={t("draw")}
-            className="no-print fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line bg-bg p-1 shadow-lg"
+            style={barPos ? { left: barPos.x, top: barPos.y } : undefined}
+            className={`no-print fixed z-50 flex w-max max-w-[calc(100vw-1rem)] flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line bg-bg p-1 shadow-lg ${
+              barPos ? "" : "bottom-5 left-1/2 -translate-x-1/2"
+            }`}
           >
-            {palette && (
+            {popup === "palette" && (
               <div
                 role="group"
                 aria-label={t("drawMoreColors")}
-                className="nt-pop absolute bottom-full left-1/2 mb-2 w-[232px] -translate-x-1/2 rounded-xl border border-line bg-bg p-2 shadow-lg"
+                className={`nt-pop absolute left-1/2 w-[232px] -translate-x-1/2 rounded-xl border border-line bg-bg p-2 shadow-lg ${popupPlace}`}
               >
+                {" "}
                 <div className="grid grid-cols-5 gap-1">
                   {INK_PALETTE.map((c) => (
                     <button
@@ -319,23 +451,81 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
                 </label>
               </div>
             )}
+            {popup === "shapes" && (
+              <div
+                role="group"
+                aria-label={t("drawShapes")}
+                className={`nt-pop absolute left-1/2 w-max -translate-x-1/2 rounded-xl border border-line bg-bg p-1 shadow-lg ${popupPlace}`}
+              >
+                <div className="flex gap-0.5">
+                  {shapes.map(([id, icon, label]) => (
+                    <button
+                      key={id}
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={tool === id}
+                      onClick={() => {
+                        choose(id);
+                        setPopup(null);
+                      }}
+                      className={`grid size-10 place-items-center rounded-md text-muted hover:bg-hover ${tool === id ? "bg-hover text-fg" : ""}`}
+                    >
+                      {icon}
+                    </button>
+                  ))}
+                </div>
+                <p className="px-2 pt-1 pb-0.5 text-center text-xs text-muted [@media(pointer:coarse)]:hidden">
+                  {t("drawShapesHint")}
+                </p>
+              </div>
+            )}
+            {/* Poignée : on fait glisser la barre où l'on veut ; double-clic pour la remettre en bas. */}
+            <span
+              role="button"
+              tabIndex={-1}
+              title={t("drawMoveBar")}
+              aria-label={t("drawMoveBar")}
+              onPointerDown={onGripDown}
+              onPointerMove={onGripMove}
+              onPointerUp={onGripUp}
+              onPointerCancel={onGripUp}
+              onDoubleClick={resetBar}
+              className="grid h-8 w-6 cursor-grab touch-none place-items-center rounded-md text-muted hover:bg-hover active:cursor-grabbing"
+            >
+              <GripVertical size={16} />
+            </span>
             {tools.map(([id, icon, label]) => (
               <button
                 key={id}
                 title={label}
                 aria-label={label}
                 aria-pressed={tool === id}
-                onClick={() => {
-                  setTool(id);
-                  // Le surligneur commence en jaune, le stylo et la flèche en rouge.
-                  if (id === "highlighter") setColor(INK_COLORS[4]);
-                  else if (id !== "eraser" && color === INK_COLORS[4]) setColor(INK_COLORS[0]);
-                }}
+                onClick={() => choose(id)}
                 className={`${button} ${tool === id ? "bg-hover text-fg" : ""}`}
               >
                 {icon}
               </button>
             ))}
+            {/* Formes : la dernière choisie est montrée sur le bouton. */}
+            <button
+              title={t("drawShapes")}
+              aria-label={t("drawShapes")}
+              aria-expanded={popup === "shapes"}
+              aria-pressed={shapeActive}
+              onClick={() => toggle("shapes")}
+              className={`${button} ${shapeActive || popup === "shapes" ? "bg-hover text-fg" : ""}`}
+            >
+              {shapeActive ? shapeIcon : <Shapes size={17} />}
+            </button>
+            <button
+              title={t("drawEraser")}
+              aria-label={t("drawEraser")}
+              aria-pressed={tool === "eraser"}
+              onClick={() => choose("eraser")}
+              className={`${button} ${tool === "eraser" ? "bg-hover text-fg" : ""}`}
+            >
+              <Eraser size={17} />
+            </button>
             <span className="mx-1 h-5 w-px bg-line" />
             {INK_COLORS.map((c) => (
               <button
@@ -356,14 +546,17 @@ export function InkLayer({ doc, active, onDone }: { doc: Y.Doc | null; active: b
             <button
               title={t("drawMoreColors")}
               aria-label={t("drawMoreColors")}
-              aria-expanded={palette}
-              onClick={() => setPalette((v) => !v)}
-              className={`${button} ${palette ? "bg-hover" : ""}`}
+              aria-expanded={popup === "palette"}
+              onClick={() => toggle("palette")}
+              className={`${button} ${popup === "palette" ? "bg-hover" : ""}`}
             >
               {(INK_COLORS as readonly string[]).includes(color) ? (
                 <Palette size={17} />
               ) : (
-                <span className="size-4 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg" style={{ background: color }} />
+                <span
+                  className="size-4 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg"
+                  style={{ background: color }}
+                />
               )}
             </button>
             <span className="mx-1 h-5 w-px bg-line max-sm:hidden" />

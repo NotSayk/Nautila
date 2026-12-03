@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { arrowHead, cleanStroke, hitStroke, inkArray, inkByBlock, inkSvg, nearestBlock, simplify, strokePath } from "./ink";
+import {
+  arrowHead,
+  cleanStroke,
+  constrainShape,
+  hitStroke,
+  inkPath,
+  shapePath,
+  inkArray,
+  inkByBlock,
+  inkSvg,
+  nearestBlock,
+  simplify,
+  strokePath,
+} from "./ink";
 
 const stroke = (over: Record<string, unknown> = {}) => ({
   id: "s1",
@@ -68,5 +81,40 @@ describe("dessins", () => {
     // Flèche : le trait et sa pointe.
     expect(svg.match(/<path /g)).toHaveLength(2);
     expect(inkSvg([])).toBe("");
+  });
+
+  it("garde deux coins pour une forme et la dessine nette", () => {
+    expect(cleanStroke(stroke({ tool: "rect", points: [1, 2] }))).toBeNull();
+    const rect = cleanStroke(stroke({ tool: "rect", points: [0, 0, 5, 5, 40, 20] }))!;
+    expect(rect.points).toEqual([0, 0, 40, 20]);
+    expect(inkPath(rect)).toBe("M0 0L40 0L40 20L0 20L0 0Z");
+    expect(shapePath("line", [0, 0, 10, 10])).toBe("M0 0L10 10");
+    expect(shapePath("triangle", [0, 0, 20, 10])).toBe("M10 0L20 10L0 10L10 0Z");
+    expect(shapePath("ellipse", [0, 0, 20, 10])).toBe("M0 5A10 5 0 1 0 20 5A10 5 0 1 0 0 5Z");
+    // Ellipse aplatie : un simple trait.
+    expect(shapePath("ellipse", [0, 0, 20, 0])).toBe("M0 0L20 0");
+  });
+
+  it("gomme une forme sur son contour, pas en son milieu", () => {
+    const rect = cleanStroke(stroke({ tool: "rect", points: [0, 0, 100, 50] }))!;
+    expect(hitStroke(rect, 100, 25, 2)).toBe(true);
+    expect(hitStroke(rect, 50, 25, 2)).toBe(false);
+    const ellipse = cleanStroke(stroke({ tool: "ellipse", points: [0, 0, 100, 50] }))!;
+    expect(hitStroke(ellipse, 50, 0, 2)).toBe(true);
+    expect(hitStroke(ellipse, 50, 25, 2)).toBe(false);
+  });
+
+  it("rend la forme régulière avec Maj", () => {
+    expect(constrainShape("rect", 0, 0, 30, -10)).toEqual([30, -30]);
+    expect(constrainShape("ellipse", 10, 10, 0, 40)).toEqual([-20, 40]);
+    const [x, y] = constrainShape("line", 0, 0, 100, 8);
+    expect([Math.round(x), Math.round(y)]).toEqual([100, 0]);
+    const [, h] = constrainShape("triangle", 0, 0, 20, 20);
+    expect(h).toBeCloseTo(17.32, 1);
+  });
+
+  it("exporte les formes", () => {
+    const svg = inkSvg([cleanStroke(stroke({ tool: "ellipse", points: [0, 0, 20, 10] }))!]);
+    expect(svg).toContain('d="M0 5A10 5');
   });
 });
