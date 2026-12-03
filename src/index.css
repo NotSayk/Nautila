@@ -907,12 +907,12 @@ body.resizing-sidebar {
 .sheet-flow .bn-editor {
   font-size: var(--sheet-font);
 }
-/* Zone « cliquer pour écrire à la fin » : remplacée par un clic sur la feuille. */
 /* Une image tient toujours sur une feuille (légende comprise). */
 .sheet-flow .bn-visual-media {
   max-height: calc(var(--sheet-content-h) - 5em);
   object-fit: contain;
 }
+/* Zone « cliquer pour écrire à la fin » : remplacée par un clic sur la feuille. */
 .sheet-flow .editor-tail {
   display: none;
 }

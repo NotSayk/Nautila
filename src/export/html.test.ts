@@ -341,6 +341,29 @@ describe("renderPageHtml", () => {
     );
     expect(body).toBe("");
   });
+
+  it("pose les dessins sur le coin de leur bloc, même vide ou dans une liste", () => {
+    const pen = { id: "s", block: "", tool: "pen" as const, color: "#2f6fdf", width: 2.5, points: [0, 0, 30, 5] };
+    const sources = emptySources();
+    sources.ink = new Map([
+      ["a", [{ ...pen, block: "a" }]],
+      ["b", [{ ...pen, block: "b" }]],
+      ["p", [{ ...pen, block: "p" }]],
+    ]);
+    const body = renderBlocksHtml(
+      [
+        { id: "a", type: "paragraph", content: [] },
+        { id: "b", type: "bulletListItem", content: [text("Point")] },
+        { id: "p", type: "paragraph", content: [text("Texte")] },
+      ],
+      sources,
+      t,
+    );
+    expect(body.match(/<div class="ink">/g)).toHaveLength(3);
+    expect(body).toContain('<li><div class="ink">');
+    expect(body).toMatch(/<div class="ink">.*<\/div><p>Texte<\/p>$/);
+    expect(body).toContain('stroke="#2f6fdf"');
+  });
 });
 
 describe("collectNeeds", () => {

@@ -49,6 +49,7 @@ export function SheetStage({
   ctx,
   fontSize,
   onBackgroundClick,
+  overlay,
   children,
 }: {
   layout: PageLayout;
@@ -62,6 +63,8 @@ export function SheetStage({
   fontSize: number;
   /** Clic sur une feuille en dehors du texte. */
   onBackgroundClick: () => void;
+  /** Calque posé sur toutes les feuilles (dessins), en pixels de la feuille. */
+  overlay?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const scope = `sheet-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -198,6 +201,7 @@ export function SheetStage({
           >
             {children}
           </div>
+          {overlay}
         </div>
       </div>
     </div>

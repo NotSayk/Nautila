@@ -1,0 +1,169 @@
+/**
+ * Dessin libre par-dessus le texte (stylo, surligneur, flèches). Les traits sont gardés dans le
+ * document Yjs de la page, à côté du contenu : ils se synchronisent et suivent l'historique comme lui.
+ *
+ * Chaque trait est accroché au bloc de premier niveau près duquel il commence ; ses points sont
+ * relatifs au coin supérieur gauche de ce bloc. Quand le texte au-dessus change, ou que le bloc
+ * passe sur une autre feuille, le trait le suit.
+ */
+import type * as Y from "yjs";
+
+export const INK_TOOLS = ["pen", "highlighter", "arrow"] as const;
+export type InkTool = (typeof INK_TOOLS)[number];
+
+export type InkStroke = {
+  id: string;
+  /** Bloc de premier niveau auquel le trait est accroché. */
+  block: string;
+  tool: InkTool;
+  color: string;
+  width: number;
+  /** x0, y0, x1, y1… en pixels, relatifs au coin du bloc. */
+  points: number[];
+};
+
+export const INK_COLORS = ["#e03e3e", "#2f6fdf", "#0f7b6c", "#37352f", "#f5c518"] as const;
+export const INK_WIDTH: Record<InkTool, number> = { pen: 2.5, highlighter: 14, arrow: 2.5 };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const MAX_POINTS = 4000;
+
+/** Traits de la page, dans son document Yjs. */
+export const inkArray = (doc: Y.Doc) => doc.getArray<InkStroke>("ink");
+
+/** Trait lu depuis le document (il peut venir d'un autre appareil) : rien d'invalide n'est dessiné. */
+export function cleanStroke(raw: unknown): InkStroke | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || typeof r.block !== "string" || !r.block) return null;
+  if (!INK_TOOLS.includes(r.tool as InkTool)) return null;
+  if (!Array.isArray(r.points) || r.points.length < 2 || r.points.length % 2) return null;
+  const points = r.points.slice(0, MAX_POINTS * 2).map(Number);
+  if (points.some((v) => !Number.isFinite(v))) return null;
+  const width = Number(r.width);
+  return {
+    id: r.id,
+    block: r.block,
+    tool: r.tool as InkTool,
+    color: typeof r.color === "string" && HEX.test(r.color) ? r.color : INK_COLORS[0],
+    width: Number.isFinite(width) && width > 0 ? Math.min(width, 40) : INK_WIDTH[r.tool as InkTool],
+    points,
+  };
+}
+
+const round = (v: number) => Math.round(v * 10) / 10;
+
+/** Points d'un tracé à main levée : arrondis, sans ceux qui ne s'écartent presque pas du précédent. */
+export function simplify(points: number[], minStep = 1.5): number[] {
+  if (points.length < 4) return points.map(round);
+  const out = [round(points[0]), round(points[1])];
+  for (let i = 2; i < points.length; i += 2) {
+    const last = out.length - 2;
+    const isEnd = i === points.length - 2;
+    if (!isEnd && Math.hypot(points[i] - out[last], points[i + 1] - out[last + 1]) < minStep) continue;
+    out.push(round(points[i]), round(points[i + 1]));
+  }
+  return out;
+}
+
+const fmt = (v: number) => String(Math.round(v * 10) / 10);
+
+/** Chemin SVG lissé (courbes passant par le milieu des segments). */
+export function strokePath(points: number[]): string {
+  const n = points.length / 2;
+  if (n === 0) return "";
+  const x = (i: number) => points[i * 2];
+  const y = (i: number) => points[i * 2 + 1];
+  // Un seul point (un clic) : un trait minuscule, rendu comme un point par les extrémités arrondies.
+  if (n === 1) return `M${fmt(x(0))} ${fmt(y(0))}l0.01 0`;
+  if (n === 2) return `M${fmt(x(0))} ${fmt(y(0))}L${fmt(x(1))} ${fmt(y(1))}`;
+  let d = `M${fmt(x(0))} ${fmt(y(0))}`;
+  for (let i = 1; i < n - 1; i++)
+    d += `Q${fmt(x(i))} ${fmt(y(i))} ${fmt((x(i) + x(i + 1)) / 2)} ${fmt((y(i) + y(i + 1)) / 2)}`;
+  return `${d}L${fmt(x(n - 1))} ${fmt(y(n - 1))}`;
+}
+
+/** Pointe d'une flèche, au dernier point, dans la direction du dernier segment. */
+export function arrowHead(points: number[], width: number): string {
+  const n = points.length / 2;
+  if (n < 2) return "";
+  const [x0, y0, x1, y1] = points.slice(-4);
+  const angle = Math.atan2(y1 - y0, x1 - x0);
+  const size = 6 + width * 2.5;
+  const wing = (a: number) => `${fmt(x1 - size * Math.cos(angle + a))} ${fmt(y1 - size * Math.sin(angle + a))}`;
+  return `M${wing(0.45)}L${fmt(x1)} ${fmt(y1)}L${wing(-0.45)}`;
+}
+
+/** Distance d'un point au segment [a, b]. */
+function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** Le point (relatif au bloc du trait) touche-t-il le trait, à `radius` près ? */
+export function hitStroke(stroke: InkStroke, x: number, y: number, radius: number): boolean {
+  const p = stroke.points;
+  const reach = radius + stroke.width / 2;
+  if (p.length === 2) return Math.hypot(x - p[0], y - p[1]) <= reach;
+  for (let i = 0; i + 3 < p.length; i += 2) if (segmentDistance(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) <= reach) return true;
+  return false;
+}
+
+/** Bloc le plus proche d'un point : celui qui le contient, sinon le plus près (en 2D, feuilles côte à côte). */
+export function nearestBlock<T extends { x: number; y: number; width: number; height: number }>(
+  blocks: Iterable<[string, T]>,
+  x: number,
+  y: number,
+): [string, T] | null {
+  let best: [string, T] | null = null;
+  let bestDistance = Infinity;
+  for (const entry of blocks) {
+    const r = entry[1];
+    const dx = Math.max(r.x - x, 0, x - (r.x + r.width));
+    const dy = Math.max(r.y - y, 0, y - (r.y + r.height));
+    const d = Math.hypot(dx, dy);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = entry;
+    }
+  }
+  return best;
+}
+
+/** Attributs SVG d'un trait (couleur et épaisseur déjà vérifiées par cleanStroke). */
+export function strokeAttrs(s: InkStroke) {
+  return {
+    stroke: s.color,
+    strokeWidth: s.width,
+    opacity: s.tool === "highlighter" ? 0.35 : 1,
+  };
+}
+
+/** Traits regroupés par bloc, pour l'export. */
+export function inkByBlock(strokes: unknown[]): Map<string, InkStroke[]> {
+  const out = new Map<string, InkStroke[]>();
+  for (const raw of strokes) {
+    const s = cleanStroke(raw);
+    if (!s) continue;
+    const list = out.get(s.block) ?? [];
+    list.push(s);
+    out.set(s.block, list);
+  }
+  return out;
+}
+
+/** Dessin d'un bloc dans l'export : un SVG posé sur le coin du bloc, qui déborde librement. */
+export function inkSvg(strokes: InkStroke[]): string {
+  const paths = strokes
+    .map((s) => {
+      const a = strokeAttrs(s);
+      const common = `fill="none" stroke="${a.stroke}" stroke-width="${fmt(a.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round"${a.opacity < 1 ? ` opacity="${a.opacity}"` : ""}`;
+      const head = s.tool === "arrow" ? `<path d="${arrowHead(s.points, s.width)}" ${common}/>` : "";
+      return `<path d="${strokePath(s.points)}" ${common}/>${head}`;
+    })
+    .join("");
+  return paths ? `<div class="ink"><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">${paths}</svg></div>` : "";
+}

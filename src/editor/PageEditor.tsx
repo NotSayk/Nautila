@@ -39,6 +39,7 @@ import { countWords, extract, type Extracted } from "../data/extract";
 import { Comments } from "./Comments";
 import { CopyBlockButton } from "./CopyBlock";
 import { CropHost, ImageToolbarButtons } from "./ImageTools";
+import { inkArray } from "./ink";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
@@ -139,6 +140,8 @@ export type PageEditorHandle = {
 
 type Props = {
   pageId: string;
+  /** Document Yjs de la page, une fois créé (null au démontage) : les dessins y sont gardés. */
+  onDoc?: (doc: Y.Doc | null) => void;
   /** État Yjs enregistré (base64), ou null pour une page neuve. */
   initialDoc: string | null;
   editable?: boolean;
@@ -176,6 +179,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     onCommentCount,
     onCloseComments,
     onFirstEdit,
+    onDoc,
   },
   ref,
 ) {
@@ -190,6 +194,10 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     return d;
   }, [initialDoc]);
   const awareness = useMemo(() => new Awareness(doc), [doc]);
+  useEffect(() => {
+    onDoc?.(doc);
+    return () => onDoc?.(null);
+  }, [doc, onDoc]);
   useEffect(() => {
     clearTimeout(pendingDestroy.get(doc));
     return () => releaseDoc(doc, awareness);
@@ -357,7 +365,9 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     const flush = () => (timer || dirty) && void save();
     let edited = false;
     // Empreinte du contenu sans les identifiants de blocs : sert à ignorer les écritures d'initialisation.
-    const signature = () => JSON.stringify(editorRef.current.document, (k, v) => (k === "id" ? undefined : v));
+    // (les dessins comptent aussi : un premier trait sur une page intacte doit être enregistré)
+    const signature = () =>
+      JSON.stringify([editorRef.current.document, inkArray(doc).length], (k, v) => (k === "id" ? undefined : v));
     let baseline: string | undefined;
     try {
       baseline = signature();

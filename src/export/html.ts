@@ -5,6 +5,7 @@
  */
 import katex from "katex";
 import type { CodeToken } from "../editor/highlight";
+import { inkSvg, type InkStroke } from "../editor/ink";
 import type { Prop, Row, Value } from "../data/dbquery";
 import type { PageFont } from "../data/pages";
 import { citeLabel, type Reference } from "../data/refs";
@@ -33,6 +34,8 @@ export type ExportSources = {
   databases: Map<string, ExportDatabase>;
   /** Code coloré, par `codeKey(langage, code)`. */
   code: Map<string, CodeToken[][]>;
+  /** Dessins de la page, par bloc de premier niveau. */
+  ink?: Map<string, InkStroke[]>;
 };
 export type ExportPage = {
   title: string;
@@ -657,11 +660,13 @@ function renderList(type: string, items: ExportBlock[], ctx: Ctx): string {
     .map((b) => {
       const text = hasContent(b.content) ? inline(b.content, ctx) : "";
       const kids = b.children?.length ? renderBlocks(b.children, ctx) : "";
-      if (!text && !kids) return "";
+      // Dessin d'un élément : en tête de l'élément (décalé du retrait de la liste).
+      const ink = inkFor(b, ctx);
+      if (!text && !kids) return ink;
       const style = styleAttr(blockStyle(b.props));
-      if (type !== "checkListItem") return `<li${style}>${text}${kids}</li>`;
+      if (type !== "checkListItem") return `<li${style}>${ink}${text}${kids}</li>`;
       const done = !!b.props?.checked;
-      return `<li class="${done ? "done" : ""}"${style}><span class="check${done ? " on" : ""}">${done ? "✓" : ""}</span><div><span class="item">${text}</span>${kids}</div></li>`;
+      return `<li class="${done ? "done" : ""}"${style}>${ink}<span class="check${done ? " on" : ""}">${done ? "✓" : ""}</span><div><span class="item">${text}</span>${kids}</div></li>`;
     })
     .filter(Boolean);
   if (html.length === 0) return "";
@@ -671,6 +676,12 @@ function renderList(type: string, items: ExportBlock[], ctx: Ctx): string {
   return `<${tag}${attrs}>${html.join("")}</${tag}>`;
 }
 
+/** Dessin accroché au bloc : posé juste avant lui, il déborde sans rien décaler. */
+const inkFor = (b: ExportBlock, ctx: Ctx) => {
+  const strokes = ctx.sources.ink?.get(b.id);
+  return strokes ? inkSvg(strokes) : "";
+};
+
 function renderBlocks(list: ExportBlock[], ctx: Ctx): string {
   let out = "";
   for (let i = 0; i < list.length;) {
@@ -679,7 +690,10 @@ function renderBlocks(list: ExportBlock[], ctx: Ctx): string {
       const group: ExportBlock[] = [];
       while (i < list.length && list[i].type === type) group.push(list[i++]);
       out += renderList(type, group, ctx);
-    } else out += renderBlock(list[i++], ctx);
+    } else {
+      out += inkFor(list[i], ctx) + renderBlock(list[i], ctx);
+      i++;
+    }
   }
   return out;
 }
@@ -823,6 +837,9 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .page figure.right img { margin-left: auto; }
 .page figure.center figcaption { text-align: center; }
 .page figcaption { margin-top: 6px; color: #787774; font-size: 0.875em; }
+/* Dessins à main levée : posés sur le coin de leur bloc */
+.page .ink { position: relative; height: 0; z-index: 2; pointer-events: none; }
+.page .ink svg { position: absolute; left: 0; top: 0; overflow: visible; }
 /* Habillage : l'image flotte, le texte qui suit l'entoure */
 .page figure.float-left, .page figure.float-right { max-width: 50%; margin-top: 0.2em; margin-bottom: 0.6em; }
 .page figure.float-left { float: left; margin-right: 1.2em; }

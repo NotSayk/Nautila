@@ -25,9 +25,13 @@ import {
   Rows2,
   Columns2,
   Type,
+  PenLine,
   Users,
 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import type * as Y from "yjs";
+import { InkLayer } from "../editor/InkLayer";
+import { inkArray, inkByBlock } from "../editor/ink";
 import { download } from "../data/backup";
 import { saveFile } from "../data/files";
 import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
@@ -116,12 +120,24 @@ const TEMPLATES: [TemplateId, Key][] = [
 /** Feuilles A4 autour du titre et du contenu, ou rien de plus pour une page libre. */
 function SheetFrame({
   sheet,
+  overlay,
   children,
 }: {
-  sheet: Omit<React.ComponentProps<typeof SheetStage>, "children"> | null;
+  sheet: Omit<React.ComponentProps<typeof SheetStage>, "children" | "overlay"> | null;
+  /** Calque posé sur le contenu (dessins). */
+  overlay?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  return sheet ? <SheetStage {...sheet}>{children}</SheetStage> : <>{children}</>;
+  return sheet ? (
+    <SheetStage {...sheet} overlay={overlay}>
+      {children}
+    </SheetStage>
+  ) : (
+    <div className="relative">
+      {children}
+      {overlay}
+    </div>
+  );
 }
 
 function PageList({ title, pages }: { title: string; pages: PageMeta[] }) {
@@ -167,6 +183,11 @@ export function PageView({ id }: { id: string }) {
   const iconRef = useRef<HTMLButtonElement>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  /** Document Yjs de l'éditeur (dessins) et mode dessin. */
+  const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const stopDrawing = useCallback(() => setDrawing(false), []);
+  useEffect(() => setDrawing(false), [id]);
   const [commentCount, setCommentCount] = useState(0);
   const [newTag, setNewTag] = useState("");
   const [share, setShare] = useState<{ online: boolean; peers: number; role: ShareRole }>(() => ({
@@ -308,6 +329,7 @@ export function PageView({ id }: { id: string }) {
       cover: page.cover,
       readDoc: (ydoc) => current.readDoc(ydoc) as ExportBlock[],
     });
+    if (ydoc) sources.ink = inkByBlock(inkArray(ydoc).toArray());
     const meta = {
       title,
       icon: page.icon,
@@ -415,6 +437,16 @@ export function PageView({ id }: { id: string }) {
             <span className="mr-1 hidden text-faint sm:block">
               {t("edited")} {relativeTime(page.updated_at, lang)}
             </span>
+            {!isDatabase && !page.locked && !readOnly && (
+              <IconButton
+                label={t("draw")}
+                aria-pressed={drawing}
+                onClick={() => setDrawing((d) => !d)}
+                className={drawing ? "bg-hover text-fg" : ""}
+              >
+                <PenLine size={18} strokeWidth={1.75} />
+              </IconButton>
+            )}
             <IconButton
               label={page.favorite ? t("removeFavorite") : t("addFavorite")}
               onClick={() => saveMeta({ favorite: !page.favorite })}
@@ -680,6 +712,7 @@ export function PageView({ id }: { id: string }) {
               onBackgroundClick: () => editor.current?.focusEnd(),
             }
           }
+          overlay={!isDatabase && <InkLayer doc={ydoc} active={drawing} onDone={stopDrawing} />}
         >
         <div className={`group px-(--page-pad) ${sheet ? "pt-1" : page.cover ? (hasIcon ? "" : "pt-6") : "pt-16"}`}>
           {hasIcon && (
@@ -812,6 +845,7 @@ export function PageView({ id }: { id: string }) {
               onCloseComments={() => setCommentsOpen(false)}
               editable={!page.locked && !readOnly}
               onFirstEdit={() => setPristine(false)}
+              onDoc={setYdoc}
             />
           )}
         </div>
