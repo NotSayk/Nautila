@@ -11,16 +11,26 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Formules LaTeX en bloc et dans le texte, croquis à main levée, enregistrement audio.
 - PDF lisible dans la page, avec surlignage (un clic pour retirer, Ctrl+Z pour annuler) et citation des extraits dans la note.
 - Commandes `/`, raccourcis Markdown, couleurs, glisser-déposer des blocs.
-- Code coloré dans 81 langages.
+- Code coloré dans 81 langages. Bouton « copier » en haut à droite des blocs de code, citations et encadrés.
+- Images : rotation, rognage, image à gauche ou à droite avec le texte autour ; « Ajouter les légendes »
+  (menu « … ») légende toutes les images, numérotées « Figure 1 : … » par le style.
+- Dessin par-dessus le texte (crayon en haut de la page) : stylo, surligneur, flèches, gomme. Chaque trait
+  suit le bloc près duquel il a été tracé ; il est synchronisé et repris dans l'export HTML et PDF.
 - Blocs synchronisés, citations BibTeX et bibliographie, équations numérotées.
 
 **Pages**
 - Semestres, matières et pages imbriqués ; favoris, fil d'Ariane, sous-pages.
 - Icône, couverture, police et largeur par page, verrouillage, compteur de mots. L'icône peut être un emoji
-  ou une icône dessinée dans la couleur de son choix (à changer depuis la page ou le menu « … » de l'arbre).
-- Styles de texte enregistrés : couleur, police, taille, gras, italique, souligné, majuscules et fond
-  pour le titre, les titres 1 à 3, les paragraphes et les citations ; un style par défaut pour toutes les
-  pages, ou un style au choix par page.
+  ou une icône dessinée dans la couleur de son choix ; un clic sur l'icône (dans la page ou dans l'arbre)
+  la change.
+- Deux sortes de pages (bouton « + ») : la page libre, et la feuille A4 (portrait ou paysage) affichée
+  page par page comme à l'impression, avec marges, en-tête, pied de page et numéros de page ; feuilles
+  les unes sous les autres ou deux côte à côte. Le PDF porte le titre de la page comme nom de fichier.
+- Styles de texte enregistrés : couleur, police (dont Helvetica Neue et Verdana), taille, gras, italique,
+  souligné, majuscules et fond pour le titre, les titres 1 à 3, les paragraphes, les citations et le
+  sommaire ; titres numérotés (1., I., A., a., i., à la suite ou imbriqués : I.1.), fond de page (ligné,
+  quadrillé, Seyès, pointillé), légendes numérotées, en-tête et pied de page. Un style par défaut pour
+  toutes les pages, ou un style au choix par page.
 - Renommer, dupliquer, déplacer et réordonner par glisser-déposer ; barre latérale redimensionnable à la souris.
 - Touche Suppr sur la page sélectionnée dans l'arbre pour la mettre à la corbeille, Ctrl+Z pour la rétablir.
 - Liens entre pages (`@`) et rétroliens, recherche plein texte (`Ctrl K`).
