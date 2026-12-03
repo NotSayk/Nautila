@@ -7,6 +7,9 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 
 **Éditeur**
 - Blocs : titres, listes, cases à cocher, citations, tableaux, images, fichiers, blocs repliables.
+- Tableaux : `/tableau` ouvre une grille pour choisir le nombre de lignes et de colonnes ; tirer le
+  bord du bas d'une ligne (ou le « + » sous le tableau) agrandit la ligne, un double-clic sur ce bord
+  lui rend sa hauteur ; un clic sur le « + » ajoute une ligne. Les hauteurs suivent dans le PDF.
 - Encadrés, sommaire automatique, table des figures (`/table des figures` : images légendées, numérotées
   comme sous l'image), colonnes, code avec coloration syntaxique.
 - Formules LaTeX en bloc et dans le texte, croquis à main levée, enregistrement audio.

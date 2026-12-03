@@ -1,0 +1,236 @@
+import { TableHandlesExtension } from "@blocknote/core/extensions";
+import {
+  ExtendButton,
+  useBlockNoteEditor,
+  useComponentsContext,
+  useExtension,
+  useExtensionState,
+} from "@blocknote/react";
+import type { ExtendButtonProps } from "@blocknote/react";
+import { useEffect, useState } from "react";
+import { Plus } from "lucide-react";
+import type { NautilaEditor } from "./schema";
+import { rowHeightCss, setRowHeight } from "./tableRows";
+
+/**
+ * Hauteur des lignes d'un tableau : on tire le bord du bas d'une ligne (comme dans Google Docs),
+ * ou le « + » sous le tableau, qui agrandit alors la dernière ligne au lieu d'en ajouter. Un
+ * double-clic sur le bord rend à la ligne sa hauteur naturelle. Les hauteurs sont gardées dans la
+ * propriété `rowHeights` du bloc (voir tableRows.ts) et appliquées par une feuille de style.
+ */
+
+type Block = { id: string; type: string; props?: Record<string, unknown>; children?: Block[] };
+
+/** Tableaux du document, blocs imbriqués et colonnes compris. */
+function tables(blocks: Block[], out: Block[] = []): Block[] {
+  for (const b of blocks) {
+    if (b.type === "table") out.push(b);
+    if (b.children?.length) tables(b.children, out);
+  }
+  return out;
+}
+
+/** Distance (px à l'écran) en dessous de laquelle le pointeur « tient » le bord d'une ligne. */
+const GRIP = 5;
+
+type Edge = { tr: HTMLTableRowElement; index: number; blockId: string };
+
+function edgeAt(target: EventTarget | null, y: number): Edge | null {
+  const cell = (target as Element | null)?.closest?.("td, th");
+  const tr = cell?.parentElement;
+  if (!cell || !(tr instanceof HTMLTableRowElement)) return null;
+  if (!cell.closest('.bn-block-content[data-content-type="table"]')) return null;
+  const rect = cell.getBoundingClientRect();
+  let row: HTMLTableRowElement | null = null;
+  if (rect.bottom - y <= GRIP) row = tr;
+  else if (y - rect.top <= GRIP - 2 && tr.previousElementSibling instanceof HTMLTableRowElement)
+    row = tr.previousElementSibling;
+  const blockId = cell.closest(".bn-block-outer")?.getAttribute("data-id");
+  if (!row || !blockId) return null;
+  return { tr: row, index: [...row.parentElement!.children].indexOf(row), blockId };
+}
+
+/** Feuille de style des lignes en train d'être tirées (avant l'enregistrement dans le bloc). */
+let liveStyle: HTMLStyleElement | null = null;
+const live = (css: string) => {
+  if (!liveStyle) {
+    liveStyle = document.createElement("style");
+    document.head.append(liveStyle);
+  }
+  liveStyle.textContent = css;
+};
+
+/** Trait sous la ligne visée, pour montrer ce qu'on va tirer. */
+let marker: HTMLDivElement | null = null;
+function showMarker(tr: HTMLTableRowElement | null) {
+  if (!tr) {
+    marker?.remove();
+    marker = null;
+    return;
+  }
+  if (!marker) {
+    marker = document.createElement("div");
+    marker.className = "nt-row-marker";
+    document.body.append(marker);
+  }
+  const row = tr.getBoundingClientRect();
+  const table = tr.closest("table")!.getBoundingClientRect();
+  Object.assign(marker.style, {
+    left: `${table.left}px`,
+    width: `${table.width}px`,
+    top: `${row.bottom - 1}px`,
+  });
+}
+
+/**
+ * Tire la ligne `edge` depuis l'ordonnée `startY` ; à la fin, `onDone(moved)` (la hauteur est déjà
+ * enregistrée si le pointeur a bougé).
+ */
+export function dragRow(editor: NautilaEditor, edge: Edge, startY: number, onDone?: (moved: boolean) => void) {
+  // Feuilles A4 zoomées : l'écart à l'écran est ramené à la taille réelle.
+  const scale = edge.tr.getBoundingClientRect().height / (edge.tr.offsetHeight || 1) || 1;
+  const startHeight = edge.tr.offsetHeight;
+  let height = startHeight;
+  let moved = false;
+  document.documentElement.classList.add("nt-row-resizing");
+  const move = (e: PointerEvent) => {
+    if (!moved && Math.abs(e.clientY - startY) < 3) return;
+    moved = true;
+    height = Math.max(1, Math.round(startHeight + (e.clientY - startY) / scale));
+    live(rowHeightCss([{ id: edge.blockId, rowHeights: setRowHeight("", edge.index, height) }]));
+    showMarker(edge.tr);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    document.documentElement.classList.remove("nt-row-resizing");
+    showMarker(null);
+    if (moved) {
+      const block = editor.getBlock(edge.blockId);
+      if (block)
+        editor.updateBlock(block, {
+          props: { rowHeights: setRowHeight((block.props as Record<string, unknown>).rowHeights, edge.index, height) },
+        } as never);
+    }
+    live("");
+    onDone?.(moved);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+/** Hauteurs enregistrées, et le glisser du bord des lignes dans l'éditeur. */
+export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; editable: boolean }) {
+  const [css, setCss] = useState("");
+  useEffect(() => {
+    const update = () =>
+      setCss(
+        rowHeightCss(tables(editor.document as Block[]).map((b) => ({ id: b.id, rowHeights: b.props?.rowHeights }))),
+      );
+    update();
+    return editor.onChange(update);
+  }, [editor]);
+
+  useEffect(() => {
+    const root = editor.prosemirrorView?.dom as HTMLElement | undefined;
+    if (!root || !editable) return;
+    let hover: Edge | null = null;
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons || document.documentElement.classList.contains("nt-row-resizing")) return;
+      hover = edgeAt(e.target, e.clientY);
+      root.classList.toggle("nt-row-resize", !!hover);
+      showMarker(hover?.tr ?? null);
+    };
+    const onLeave = () => {
+      hover = null;
+      root.classList.remove("nt-row-resize");
+      showMarker(null);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const edge = edgeAt(e.target, e.clientY);
+      if (!edge) return;
+      // Pas de sélection de texte ni de redimensionnement de colonne.
+      e.preventDefault();
+      e.stopPropagation();
+      dragRow(editor, edge, e.clientY);
+    };
+    const onDouble = (e: MouseEvent) => {
+      const edge = edgeAt(e.target, e.clientY);
+      const block = edge && editor.getBlock(edge.blockId);
+      if (!edge || !block) return;
+      e.preventDefault();
+      e.stopPropagation();
+      editor.updateBlock(block, {
+        props: { rowHeights: setRowHeight((block.props as Record<string, unknown>).rowHeights, edge.index, null) },
+      } as never);
+    };
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerleave", onLeave);
+    root.addEventListener("pointerdown", onDown, true);
+    root.addEventListener("dblclick", onDouble, true);
+    // Le texte qui défile sous le pointeur déplace la ligne visée.
+    const onScroll = () => hover && showMarker(hover.tr);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerleave", onLeave);
+      root.removeEventListener("pointerdown", onDown, true);
+      root.removeEventListener("dblclick", onDouble, true);
+      window.removeEventListener("scroll", onScroll, true);
+      onLeave();
+    };
+  }, [editor, editable]);
+
+  return <style>{css}</style>;
+}
+
+/**
+ * « + » des tableaux : celui de droite ajoute des colonnes (comme dans BlockNote) ; celui du bas
+ * ajoute une ligne d'un clic, mais tiré vers le bas, il agrandit la dernière ligne.
+ */
+export function TableExtendButton(props: ExtendButtonProps) {
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor() as unknown as NautilaEditor;
+  const tableHandles = useExtension(TableHandlesExtension);
+  const block = useExtensionState(TableHandlesExtension, { selector: (state) => state?.block });
+  if (props.orientation === "addOrRemoveColumns") return <ExtendButton {...props} />;
+  if (!editor.isEditable) return null;
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !block) return;
+    e.preventDefault();
+    const outer = editor.prosemirrorView.dom.querySelector(`.bn-block-outer[data-id="${CSS.escape(block.id)}"]`);
+    const rows = outer?.querySelectorAll<HTMLTableRowElement>(":scope > .bn-block > .bn-block-content tr");
+    const tr = rows?.[rows.length - 1];
+    if (!tr) return;
+    tableHandles.freezeHandles();
+    props.hideOtherElements(true);
+    dragRow(editor, { tr, index: rows.length - 1, blockId: block.id }, e.clientY, (moved) => {
+      props.hideOtherElements(false);
+      tableHandles.unfreezeHandles();
+      const current = editor.getBlock(block.id) as typeof block | undefined;
+      // Un simple clic : une ligne de plus.
+      if (!moved && current)
+        editor.updateBlock(current, {
+          type: "table",
+          content: { ...current.content, rows: tableHandles.addRowsOrColumns(current, "rows", 1) },
+        } as never);
+    });
+  };
+
+  return (
+    // (display: contents : l'enveloppe ne sert qu'à recevoir le pointeur, sans changer la mise en page.)
+    <div className="contents" onPointerDown={onPointerDown}>
+      <Components.TableHandle.ExtendButton
+        className="bn-extend-button bn-extend-button-add-remove-rows nt-row-extend"
+        onClick={() => {}}
+        onMouseDown={() => {}}
+      >
+        <Plus size={16} />
+      </Components.TableHandle.ExtendButton>
+    </div>
+  );
+}

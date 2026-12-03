@@ -393,10 +393,38 @@ const DatabaseEmbed = createReactBlockSpec(
   },
 );
 
+/**
+ * Tableau de BlockNote, avec la hauteur de ses lignes (en px, séparées par des virgules ; vide :
+ * hauteur naturelle). Voir RowResize.tsx.
+ */
+const TableBlock = {
+  ...defaultBlockSpecs.table,
+  config: {
+    ...defaultBlockSpecs.table.config,
+    propSchema: { ...defaultBlockSpecs.table.config.propSchema, rowHeights: { default: "" } },
+  },
+  implementation: {
+    ...defaultBlockSpecs.table.implementation,
+    node: defaultBlockSpecs.table.implementation.node.extend({
+      addAttributes() {
+        return {
+          ...this.parent?.(),
+          rowHeights: {
+            default: "",
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-row-heights") ?? "",
+            renderHTML: (a: { rowHeights?: string }) => (a.rowHeights ? { "data-row-heights": a.rowHeights } : {}),
+          },
+        };
+      },
+    }),
+  },
+};
+
 export const schema = withMultiColumn(
   BlockNoteSchema.create({
     blockSpecs: {
       ...defaultBlockSpecs,
+      table: TableBlock,
       image: ImageBlock(),
       codeBlock,
       mathBlock: MathBlock(),

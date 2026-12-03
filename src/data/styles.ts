@@ -120,6 +120,15 @@ export const STYLE_PRESETS: Record<"colorful" | "elegant" | "notebook" | "blank"
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** Couleur claire (luminance relative au-dessus de la moyenne) : un texte foncé s'y lit mieux. */
+export function isLight(hex: string): boolean {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179;
+}
+
 /** Ne garde d'une configuration que les valeurs reconnues (elle vient aussi d'autres appareils). */
 export function cleanConfig(raw: unknown): StyleConfig {
   const out: StyleConfig = {};
@@ -187,6 +196,8 @@ export type StyleTargets = {
   paper: string[];
   /** Éléments au fond opaque à rendre transparents pour laisser voir le fond de page. */
   paperClear: string[];
+  /** Conteneur de l'éditeur : ses poignées et son texte par défaut suivent la couleur du fond de page. */
+  paperUi: string[];
   /** Entrées du sommaire (avec un attribut data-level), numérotées comme les titres. */
   tocEntries: string[];
   /** Texte des titres, où s'insère leur numéro. */
@@ -224,6 +235,7 @@ export const EDITOR_SELECTORS: StyleTargets = {
   // Feuilles A4 : le fond va sur chaque feuille, pas sur la zone qui les entoure.
   paper: [":not(.sheet-mode)", ".sheet", ".sheet-mask"],
   paperClear: [".bn-container", ".bn-editor"],
+  paperUi: [".bn-container[data-color-scheme]"],
   tocEntries: [".bn-editor .toc button"],
   headings: {
     h1: bnHeading(1).map((x) => `${x} > .bn-inline-content`),
@@ -249,6 +261,7 @@ export const PREVIEW_SELECTORS: StyleTargets = {
   root: [".sp-body"],
   paper: [""],
   paperClear: [],
+  paperUi: [],
   tocEntries: [".sp-toc > span"],
   headings: { h1: [".sp-h1"], h2: [".sp-h2"], h3: [".sp-h3"] },
   captions: [".sp-caption"],
@@ -271,6 +284,7 @@ export const EXPORT_SELECTORS: StyleTargets = {
   root: [".page"],
   paper: [".page"],
   paperClear: [],
+  paperUi: [],
   tocEntries: [".page .toc a"],
   headings: { h1: [".page .h1"], h2: [".page .h2"], h3: [".page .h3"] },
   captions: [".page figure.image figcaption"],
@@ -432,6 +446,18 @@ export function styleCss(
     decl.push("-webkit-print-color-adjust: exact", "print-color-adjust: exact");
     rule(targets.paper, decl);
     if (targets.paperClear.length) rule(targets.paperClear, ["background: transparent"]);
+    // Papier clair en thème sombre (ou l'inverse) : poignées des blocs et texte par défaut lisibles.
+    if (clean.paper.color && targets.paperUi.length) {
+      const ink = isLight(clean.paper.color) ? "55 53 47" : "255 255 255";
+      rule(targets.paperUi, [
+        `--bn-colors-side-menu: rgb(${ink} / 0.6)`,
+        `--bn-colors-editor-text: rgb(${ink} / ${ink === "55 53 47" ? 1 : 0.9})`,
+      ]);
+      rule(
+        targets.paperUi.map((x) => `${x} .bn-side-menu`),
+        [`--bn-colors-hovered-background: rgb(${ink} / 0.08)`],
+      );
+    }
   }
   return rules.join("\n");
 }

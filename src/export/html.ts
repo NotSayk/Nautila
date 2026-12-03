@@ -6,6 +6,7 @@
 import katex from "katex";
 import type { CodeToken } from "../editor/highlight";
 import { inkSvg, type InkStroke } from "../editor/ink";
+import { parseRowHeights } from "../editor/tableRows";
 import type { Prop, Row, Value } from "../data/dbquery";
 import type { PageFont } from "../data/pages";
 import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
@@ -392,8 +393,10 @@ function renderTable(b: ExportBlock, ctx: Ctx): string {
   const cols = widths.some((w) => typeof w === "number")
     ? `<colgroup>${widths.map((w) => `<col${typeof w === "number" ? ` style="width:${Math.round(w)}px"` : ""}>`).join("")}</colgroup>`
     : "";
-  const row = (cells: (Cell | unknown[])[], header: boolean) =>
-    `<tr>${cells
+  // Hauteur donnée à une ligne en la tirant dans l'éditeur (une hauteur minimale).
+  const heights = parseRowHeights(b.props?.rowHeights);
+  const row = (cells: (Cell | unknown[])[], header: boolean, index: number) =>
+    `<tr${heights[index] ? ` style="height:${heights[index]}px"` : ""}>${cells
       .map((cell, i) => {
         const c: Cell = Array.isArray(cell) ? { content: cell } : (cell as Cell);
         const tag = header || i < headerCols ? "th" : "td";
@@ -404,8 +407,8 @@ function renderTable(b: ExportBlock, ctx: Ctx): string {
         return `<${tag}${span}${styleAttr(blockStyle(c.props))}>${inline(c.content, ctx)}</${tag}>`;
       })
       .join("")}</tr>`;
-  const head = rows.slice(0, headerRows).map((r) => row(r.cells ?? [], true));
-  const body = rows.slice(headerRows).map((r) => row(r.cells ?? [], false));
+  const head = rows.slice(0, headerRows).map((r, i) => row(r.cells ?? [], true, i));
+  const body = rows.slice(headerRows).map((r, i) => row(r.cells ?? [], false, headerRows + i));
   return `<div class="table"><table>${cols}${head.length ? `<thead>${head.join("")}</thead>` : ""}<tbody>${body.join("")}</tbody></table></div>`;
 }
 

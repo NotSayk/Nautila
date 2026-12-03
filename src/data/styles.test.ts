@@ -7,6 +7,7 @@ import {
   createStyle,
   EXPORT_SELECTORS,
   headingNumber,
+  isLight,
   styleBands,
   deleteStyle,
   listStyles,
@@ -94,6 +95,19 @@ describe("styleCss", () => {
     expect(both).toContain(".s .page .toc { counter-reset: nt-toc1 nt-toc2 nt-toc3 nt-lof; }");
     expect(both).not.toContain("counter-reset: nt-lof;");
     expect(css).toContain("print-color-adjust: exact");
+  });
+
+  it("rend les poignées des blocs lisibles sur le fond de page", () => {
+    expect(isLight("#ffffff")).toBe(true);
+    expect(isLight("#fffbeb")).toBe(true);
+    expect(isLight("#1f1f1f")).toBe(false);
+    const light = styleCss({ paper: { color: "#ffffff" } }, ".s");
+    expect(light).toContain(".s .bn-container[data-color-scheme] { --bn-colors-side-menu: rgb(55 53 47 / 0.6);");
+    expect(light).toContain(".s .bn-container[data-color-scheme] .bn-side-menu { --bn-colors-hovered-background");
+    expect(styleCss({ paper: { color: "#202020" } }, ".s")).toContain("--bn-colors-side-menu: rgb(255 255 255 / 0.6)");
+    // Rien de tel dans le document exporté, ni sans couleur de fond.
+    expect(styleCss({ paper: { color: "#ffffff" } }, "html", EXPORT_SELECTORS)).not.toContain("side-menu");
+    expect(styleCss({ paper: { pattern: "grid" } }, ".s")).not.toContain("side-menu");
   });
 
   it("garde l'en-tête et le pied de page d'un style", () => {

@@ -1203,3 +1203,27 @@ body.resizing-sidebar {
     transition: none;
   }
 }
+
+/* Hauteur des lignes de tableau tirée à la souris (voir src/editor/TableRowResize.tsx). */
+.nt-row-resize,
+.nt-row-resize * {
+  cursor: row-resize !important;
+}
+.nt-row-resizing,
+.nt-row-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+.nt-row-marker {
+  position: fixed;
+  z-index: 60;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--color-accent);
+  pointer-events: none;
+}
+@media print {
+  .nt-row-marker {
+    display: none;
+  }
+}

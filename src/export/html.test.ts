@@ -78,6 +78,7 @@ const BLOCKS: ExportBlock[] = [
   {
     id: "tbl",
     type: "table",
+    props: { rowHeights: ",80" },
     content: {
       type: "tableContent",
       headerRows: 1,
@@ -297,6 +298,8 @@ describe("renderPageHtml", () => {
     expect(html).toContain("<thead><tr><th>A</th><th>B</th></tr></thead>");
     expect(html).toContain('<td style="background:#ddebf1');
     expect(html).toContain('<col style="width:120px">');
+    // Ligne agrandie dans l'éditeur.
+    expect(html).toContain('<tbody><tr style="height:80px"><td');
   });
 
   it("colore le code et échappe le code brut", () => {

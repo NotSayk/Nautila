@@ -11,6 +11,7 @@ import {
   getDefaultReactSlashMenuItems,
   getFormattingToolbarItems,
   SuggestionMenuController,
+  TableHandlesController,
   useCreateBlockNote,
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
@@ -38,7 +39,7 @@ import {
   Sigma,
   Table2,
 } from "lucide-react";
-import { forwardRef, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { forwardRef, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { countText, countWords, extract, type Extracted } from "../data/extract";
@@ -47,6 +48,9 @@ import { CopyBlockButton } from "./CopyBlock";
 import { CropHost, ImageToolbarButtons } from "./ImageTools";
 import { inkArray } from "./ink";
 import { FontSelect, FontSizeSelect } from "./textStyles";
+import { TableSizePicker } from "./TableSizePicker";
+import { TableExtendButton, TableRowHeights } from "./TableRowResize";
+import { emptyRows } from "./tableRows";
 import { currentSection, pageBreakShortcut, setTextSpacers, sheetSpacers, type TextSpacer } from "./pageFlow";
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
@@ -490,6 +494,30 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     },
   ];
 
+  // « /tableau » : la taille se choisit d'abord dans une grille, sous le curseur.
+  const [tablePicker, setTablePicker] = useState<DOMRect | null>(null);
+  const defaultItems = () =>
+    getDefaultReactSlashMenuItems(editor).map((item) =>
+      (item as { key?: string }).key === "table"
+        ? {
+            ...item,
+            onItemClick: () => {
+              const view = editor.prosemirrorView;
+              const at = view.coordsAtPos(view.state.selection.from);
+              setTablePicker(new DOMRect(at.left, at.top, 0, at.bottom - at.top));
+            },
+          }
+        : item,
+    );
+  const insertTable = (rows: number, cols: number) => {
+    setTablePicker(null);
+    editor.focus();
+    insertOrUpdateBlockForSlashMenu(editor, {
+      type: "table",
+      content: { type: "tableContent", rows: emptyRows(rows, cols) },
+    } as never);
+  };
+
   const layoutItems = (): DefaultReactSuggestionItem[] => [
     {
       title: t("pageBreak"),
@@ -692,6 +720,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         theme={dark ? "dark" : "light"}
         slashMenu={false}
         formattingToolbar={false}
+        tableHandles={false}
         style={{ "--page-break-label": JSON.stringify(t("pageBreak")) } as React.CSSProperties}
       >
         <FormattingToolbarController
@@ -701,13 +730,11 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
             </FormattingToolbar>
           )}
         />
+        {editable && <TableHandlesController extendButton={TableExtendButton} />}
         <SuggestionMenuController
           triggerCharacter="/"
           getItems={async (query) =>
-            filterSuggestionItems(
-              byGroup([...getDefaultReactSlashMenuItems(editor), ...layoutItems(), ...studyItems()]),
-              query,
-            )
+            filterSuggestionItems(byGroup([...defaultItems(), ...layoutItems(), ...studyItems()]), query)
           }
         />
         <SuggestionMenuController
@@ -715,6 +742,10 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
           getItems={async (query) => filterSuggestionItems(pageItems(), query).slice(0, 12)}
         />
       </BlockNoteView>
+      <TableRowHeights editor={editor} editable={!!editable} />
+      {tablePicker && (
+        <TableSizePicker anchor={tablePicker} onPick={insertTable} onClose={() => setTablePicker(null)} />
+      )}
       <CopyBlockButton editor={editor} />
       <CropHost />
       {editable && !embedded && <div className="editor-tail no-print h-[24vh] cursor-text" onClick={focusEnd} />}
