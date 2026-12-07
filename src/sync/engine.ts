@@ -5,6 +5,7 @@ import { useStore } from "../store";
 import { nextBatch, onPushError, pendingMark, PUSH_ROWS, type Pending } from "./batch";
 import { keyValues, keyWhere } from "./keys";
 import { mergeDocs } from "./merge";
+import { EDITS_MARK, PENDING_EDITS_EVENT } from "../data/pendingEdits";
 
 type Row = Record<string, SqlValue>;
 type Change = { tbl: string; id: string; data: Row | null; at: number };
@@ -192,6 +193,7 @@ async function apply(changes: Change[]) {
   const writes: Statement[] = [];
   const log: Statement[] = [];
   const live: { id: string; ydoc: string }[] = [];
+  const edited: string[] = [];
 
   for (const c of changes) {
     if (!SYNC_TABLES[c.tbl]) continue;
@@ -210,6 +212,8 @@ async function apply(changes: Change[]) {
           writes.push({ sql: "UPDATE pages SET ydoc = ? WHERE id = ?", params: [merged, c.id] });
       } else {
         writes.push(await upsert("pages", { ...c.data, ydoc: merged }));
+        // Modifications demandées par un connecteur IA : la page ouverte les applique tout de suite.
+        if (typeof c.data.import_md === "string" && c.data.import_md.startsWith(EDITS_MARK)) edited.push(c.id);
         // La fusion contient des modifications locales que le serveur n'a pas : elle repart vers lui.
         log.push(
           merged === remoteDoc
@@ -240,6 +244,7 @@ async function apply(changes: Change[]) {
     ...log,
   ]);
   for (const detail of live) window.dispatchEvent(new CustomEvent(REMOTE_DOC_EVENT, { detail }));
+  for (const id of edited) window.dispatchEvent(new CustomEvent(PENDING_EDITS_EVENT, { detail: id }));
 }
 
 async function cycle() {

@@ -278,7 +278,7 @@ const q = {
   page: db.prepare("SELECT data FROM records WHERE user_id = ? AND tbl = 'pages' AND id = ? AND data IS NOT NULL"),
   pageList: liveRows(
     "pages",
-    `${PAGE_COLUMNS}, json_extract(data, '$.parent_id') AS parent_id, json_extract(data, '$.updated_at') AS updated_at`,
+    `${PAGE_COLUMNS}, json_extract(data, '$.parent_id') AS parent_id, json_extract(data, '$.updated_at') AS updated_at, json_extract(data, '$.layout') AS layout`,
     LIVE_PAGE,
   ),
   pageTexts: liveRows("pages", `${PAGE_COLUMNS}, json_extract(data, '$.body') AS body`, LIVE_PAGE),
@@ -654,7 +654,8 @@ function sync(user, body) {
       if (c.tbl === "pages" && data && existing?.data) {
         const current = JSON.parse(existing.data);
         const ydoc = mergeDocs(current.ydoc ?? null, data.ydoc ?? null);
-        data = at >= existing.at ? { ...keepUnknown(data, current), ydoc } : { ...current, ydoc };
+        data =
+          at >= existing.at ? keepPendingEdits(current, { ...keepUnknown(data, current), ydoc }) : { ...current, ydoc };
         stamp = Math.max(at, existing.at);
       } else if (existing && at < existing.at) continue;
       else if (data && existing?.data) data = keepUnknown(data, JSON.parse(existing.data));
@@ -1193,6 +1194,216 @@ function findPage(user, id) {
   return page;
 }
 
+/** Formats de page de l'application (colonne `layout`) ; absent : page libre, sans feuilles. */
+const PAGE_FORMATS = {
+  a4: "Feuille A4 portrait (210 × 297 mm), affichée et imprimée page par page",
+  "a4-landscape": "Feuille A4 paysage (297 × 210 mm), affichée et imprimée page par page",
+};
+const pageFormat = (page) => (Object.hasOwn(PAGE_FORMATS, page?.layout) ? page.layout : null);
+
+/** Repère d'un saut de page dans le texte échangé avec les IA (lu aussi par l'application, voir create_page). */
+const PAGE_BREAK = "<!-- saut de page -->";
+
+/** Document Yjs d'une page (base64), ou null s'il est absent ou illisible. */
+function pageDoc(page) {
+  if (typeof page?.ydoc !== "string" || !page.ydoc) return null;
+  try {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, b64(page.ydoc));
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+/** Réglages des feuilles gardés dans le document (marges en mm, page de garde, premier numéro). */
+function sheetSettingsOf(doc) {
+  const raw = doc ? doc.getMap("sheet").toJSON() : {};
+  const m = raw.margins && typeof raw.margins === "object" ? raw.margins : null;
+  const first = Number(raw.firstNumber);
+  return {
+    margins_mm: m ? { top: m.top, right: m.right, bottom: m.bottom, left: m.left } : "réglages d'impression",
+    cover_page: raw.cover === true,
+    first_page_number: Number.isInteger(first) ? first : 1,
+    title_on_first_sheet: raw.showTitle === true,
+  };
+}
+
+/**
+ * Texte d'une page en Markdown simple (titres, listes, tableaux, sauts de page, sections), lu dans
+ * son document : la structure et le découpage en feuilles restent visibles, contrairement au texte
+ * brut de l'index de recherche.
+ */
+function docMarkdown(doc) {
+  const out = [];
+  // Mise en forme courante en Markdown : une version réécrite par une IA la garde.
+  const inline = (d) => {
+    if (typeof d.insert !== "string") return "";
+    const a = d.attributes ?? {};
+    let t = d.insert;
+    if (!t.trim()) return t;
+    if (a.code) t = `\`${t}\``;
+    if (a.bold) t = `**${t}**`;
+    if (a.italic) t = `*${t}*`;
+    if (a.strike) t = `~~${t}~~`;
+    if (typeof a.link?.href === "string") t = `[${t}](${a.link.href})`;
+    return t;
+  };
+  const textOf = (node) => {
+    if (node instanceof Y.XmlText) return node.toDelta().map(inline).join("");
+    if (!(node instanceof Y.XmlElement) && !(node instanceof Y.XmlFragment)) return "";
+    return node.toArray().map(textOf).join("");
+  };
+  const plain = (node) =>
+    node instanceof Y.XmlText
+      ? node
+          .toDelta()
+          .map((d) => (typeof d.insert === "string" ? d.insert : ""))
+          .join("")
+      : node.toArray
+        ? node.toArray().map(plain).join("")
+        : "";
+  const attr = (node, name) => node.getAttribute(name);
+  const block = (node, depth) => {
+    const name = String(node.nodeName).toLowerCase();
+    const indent = "  ".repeat(depth);
+    const text = textOf(node).trim();
+    switch (name) {
+      case "heading":
+        return `${"#".repeat(Math.min(6, Math.max(1, Number(attr(node, "level")) || 1)))} ${text}`;
+      case "bulletlistitem":
+      case "togglelistitem":
+        return `${indent}- ${text}`;
+      case "numberedlistitem":
+        return `${indent}1. ${text}`;
+      case "checklistitem":
+        return `${indent}- [${String(attr(node, "checked")) === "true" ? "x" : " "}] ${text}`;
+      case "quote":
+        return `> ${text}`;
+      case "codeblock":
+        return `\`\`\`${attr(node, "language") ?? ""}\n${plain(node)}\n\`\`\``;
+      case "pagebreak":
+        return PAGE_BREAK;
+      case "sectionbreak": {
+        const columns = Number(attr(node, "columns")) > 1 ? `, ${Number(attr(node, "columns"))} colonnes` : "";
+        return `<!-- nouvelle section : ${attr(node, "orientation") === "landscape" ? "paysage" : "portrait"}${columns} -->`;
+      }
+      case "table": {
+        const rows = node.toArray().map(
+          (row) =>
+            `| ${row
+              .toArray()
+              .map((cell) => textOf(cell).trim().replace(/\|/g, "\\|"))
+              .join(" | ")} |`,
+        );
+        if (rows.length === 0) return "";
+        const cols = node.toArray()[0].toArray().length;
+        return [rows[0], `|${" --- |".repeat(cols)}`, ...rows.slice(1)].join("\n");
+      }
+      case "image": {
+        const url = String(attr(node, "url") ?? "");
+        return `![${attr(node, "caption") ?? attr(node, "name") ?? ""}](${/^https?:/.test(url) ? url : "image"})`;
+      }
+      case "mathblock":
+        return `$$${attr(node, "latex") ?? ""}$$`;
+      case "flashcard":
+        return `Q : ${attr(node, "front") ?? ""}\nR : ${attr(node, "back") ?? ""}`;
+      case "divider":
+        return "---";
+      case "toc":
+        return "[sommaire]";
+      case "figures":
+        return "[table des figures]";
+      default:
+        return text ? `${indent}${text}` : "";
+    }
+  };
+  const walk = (node, depth) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const name = String(child.nodeName).toLowerCase();
+      if (name === "blockcontainer") {
+        const [content, ...rest] = child.toArray();
+        if (content instanceof Y.XmlElement) {
+          const line = block(content, depth);
+          if (line) out.push(line);
+        }
+        for (const r of rest) if (r instanceof Y.XmlElement) walk(r, depth + 1);
+      } else walk(child, depth);
+    }
+  };
+  walk(doc.getXmlFragment("doc"), 0);
+  return out.join("\n\n");
+}
+
+/**
+ * Modifications d'une page existante (outil update_page). Le serveur ne sait pas écrire dans le
+ * document d'une page (son format est celui de l'éditeur) : elles attendent dans `import_md`, derrière
+ * ce repère, et l'application les applique comme une vraie édition (voir src/data/pendingEdits.ts).
+ * Chacune a un identifiant, noté dans la carte EDITS_MAP du document une fois appliquée.
+ */
+const EDITS_MARK = "<!--nautila-edits-->";
+const EDITS_MAP = "nautila-edits";
+const MAX_PENDING_EDITS = 50;
+
+function storedEdits(importMd) {
+  if (typeof importMd !== "string" || !importMd.startsWith(EDITS_MARK)) return null;
+  try {
+    const raw = JSON.parse(importMd.slice(EDITS_MARK.length));
+    const edits = Array.isArray(raw?.edits) ? raw.edits.filter((e) => typeof e?.id === "string" && e.id) : [];
+    return { base: typeof raw?.base === "string" ? raw.base : null, edits };
+  } catch {
+    return { base: null, edits: [] };
+  }
+}
+
+/** Modifications pas encore appliquées au document `ydoc` (base64). */
+function unapplied(edits, ydoc) {
+  if (!edits.length || !ydoc) return edits;
+  try {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, b64(ydoc));
+    const done = doc.getMap(EDITS_MAP);
+    return edits.filter((e) => !done.has(e.id));
+  } catch {
+    return edits;
+  }
+}
+
+const editsMark = (base, edits) => EDITS_MARK + JSON.stringify({ base, edits });
+
+/**
+ * Ligne de page reçue d'un appareil : les modifications demandées par une IA qu'il n'a pas encore vues
+ * (ni appliquées) restent en attente, au lieu d'être effacées par son `import_md` vide.
+ */
+function keepPendingEdits(current, data) {
+  const kept = storedEdits(current?.import_md);
+  if (!kept?.edits.length || data.import_md === current.import_md) return data;
+  const incoming = storedEdits(data.import_md);
+  const known = new Set((incoming?.edits ?? []).map((e) => e.id));
+  const missing = unapplied(
+    kept.edits.filter((e) => !known.has(e.id)),
+    data.ydoc,
+  );
+  if (!missing.length) return data;
+  const base = incoming ? incoming.base : data.ydoc ? null : (data.import_md ?? null);
+  return { ...data, import_md: editsMark(base, [...(incoming?.edits ?? []), ...missing]) };
+}
+
+/** Texte d'une page pour les IA : Markdown lu dans son document, ou ce qu'il deviendra (modifications en attente). */
+function pageText(page) {
+  const stored = storedEdits(page.import_md);
+  if (stored && unapplied(stored.edits, page.ydoc).some((e) => e.mode)) return page.body ?? "";
+  const doc = pageDoc(page);
+  try {
+    const markdown = doc && docMarkdown(doc);
+    if (markdown) return markdown;
+  } catch {
+    /* document illisible : texte brut de l'index */
+  }
+  return page.body ?? (stored ? stored.base : page.import_md) ?? "";
+}
+
 const TOOLS = [
   {
     name: "search_notes",
@@ -1220,28 +1431,34 @@ const TOOLS = [
   {
     name: "list_pages",
     description:
-      "Liste toutes les pages (semestres, matières, notes, bases de données) avec leur parent, pour comprendre l'organisation des cours.",
+      'Liste toutes les pages (semestres, matières, notes, bases de données) avec leur parent, pour comprendre l\'organisation des cours. `layout` vaut "a4" ou "a4-landscape" pour un document en feuilles A4 (mis en page comme un traitement de texte), null pour une page libre.',
     inputSchema: { type: "object", properties: {} },
     run: (user) =>
       q.pageList.all(user.id).map((p) => ({
         id: p.id,
         title: p.title,
         kind: p.kind,
+        layout: pageFormat(p),
         parent_id: p.parent_id,
         updated_at: Number.isFinite(p.updated_at) ? new Date(p.updated_at).toISOString() : null,
       })),
   },
   {
     name: "read_page",
-    description: "Renvoie le texte complet d'une page et ses flashcards.",
+    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`) et les changements de section, et \`sheet\` donne la mise en page : respecte ce format (longueur des pages, sauts de page) si tu proposes une version modifiée. Pour enregistrer une modification, utilise update_page.`,
     inputSchema: { type: "object", properties: { page_id: str() }, required: ["page_id"] },
     run(user, { page_id }) {
       const page = findPage(user, page_id);
+      const layout = pageFormat(page);
+      const text = pageText(page);
+      const sheet = layout ? { format: PAGE_FORMATS[layout], ...sheetSettingsOf(pageDoc(page)) } : undefined;
       return {
         id: page.id,
         title: page.title,
         kind: page.kind,
-        text: page.body ?? page.import_md ?? "",
+        layout,
+        ...(sheet ? { sheet } : {}),
+        text,
         flashcards: q.cardsOf.all(user.id, page_id),
       };
     },
@@ -1351,15 +1568,25 @@ const TOOLS = [
   },
   {
     name: "create_page",
-    description:
-      "Crée une nouvelle page de notes à partir de Markdown (fiche de révision, résumé…). Le contenu est mis en forme à la première ouverture dans l'application.",
+    description: `Crée une nouvelle page de notes à partir de Markdown (fiche de révision, résumé, devoir à rendre…). Le contenu est mis en forme à la première ouverture dans l'application. Avec layout "a4" ou "a4-landscape", la page est un document en feuilles A4 (imprimable tel quel) : une ligne \`${PAGE_BREAK}\` y force un saut de page.`,
     inputSchema: {
       type: "object",
-      properties: { title: str(), markdown: str(), parent_id: str({ description: "Page parente, facultatif" }) },
+      properties: {
+        title: str(),
+        markdown: str(),
+        parent_id: str({ description: "Page parente, facultatif" }),
+        layout: {
+          type: "string",
+          enum: ["a4", "a4-landscape"],
+          description: "Document en feuilles A4 (portrait ou paysage) ; sans cette valeur, page libre",
+        },
+      },
       required: ["title", "markdown"],
     },
-    run(user, { title, markdown, parent_id }) {
+    run(user, { title, markdown, parent_id, layout }) {
       if (parent_id) findPage(user, parent_id);
+      if (layout !== undefined && layout !== null && !Object.hasOwn(PAGE_FORMATS, layout))
+        throw new HttpError(400, 'layout doit valoir "a4" ou "a4-landscape"');
       const id = uuid();
       const now = Date.now();
       const body = text(markdown, 2 * MB);
@@ -1369,6 +1596,7 @@ const TOOLS = [
         kind: "note",
         title: text(title, 300),
         icon: null,
+        layout: layout ?? null,
         position: now,
         ydoc: null,
         body,
@@ -1385,7 +1613,96 @@ const TOOLS = [
         props: null,
         share_id: null,
       });
-      return { id };
+      return { id, layout: layout ?? null };
+    },
+  },
+  {
+    name: "update_page",
+    description: `Modifie une page existante : remplace tout son contenu par du Markdown (mode "replace", par défaut) ou ajoute du Markdown à la fin (mode "append"), change son titre, ou son format (layout "a4", "a4-landscape" ou "free" pour une page libre). Pour une réécriture, lis d'abord la page avec read_page et renvoie-la entière : ce qui n'est pas dans le Markdown (images, dessins, flashcards, mise en forme avancée) est perdu en mode "replace", préfère "append" pour un simple ajout. Dans un document A4, une ligne \`${PAGE_BREAK}\` force un saut de page. La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte), et la version précédente reste dans son historique.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: str(),
+        markdown: str({ description: "Nouveau contenu (replace) ou contenu à ajouter (append) ; facultatif" }),
+        mode: { type: "string", enum: ["replace", "append"], description: 'Par défaut "replace"' },
+        title: str({ description: "Nouveau titre, facultatif" }),
+        layout: {
+          type: "string",
+          enum: ["a4", "a4-landscape", "free"],
+          description: "Nouveau format, facultatif : feuilles A4 portrait ou paysage, ou page libre",
+        },
+      },
+      required: ["page_id"],
+    },
+    run(user, { page_id, markdown, mode = "replace", title, layout }) {
+      const page = findPage(user, page_id);
+      if (page.kind === "database") throw new HttpError(400, "Une base de données ne se modifie pas avec cet outil");
+      if (page.locked)
+        throw new HttpError(403, "Page verrouillée dans l'application : déverrouille-la pour la modifier");
+      const share = page.share_id ? q.share.get(page.share_id) : null;
+      if (share && ["view", "none"].includes(roleOf(share, user)))
+        throw new HttpError(403, "Page partagée en lecture seule pour ce compte");
+      if (mode !== "replace" && mode !== "append") throw new HttpError(400, 'mode doit valoir "replace" ou "append"');
+      if (markdown !== undefined && typeof markdown !== "string")
+        throw new HttpError(400, "markdown doit être un texte");
+      if (title !== undefined && typeof title !== "string") throw new HttpError(400, "title doit être un texte");
+      let format;
+      if (layout === "free" || layout === null) format = null;
+      else if (layout !== undefined) {
+        if (!Object.hasOwn(PAGE_FORMATS, layout))
+          throw new HttpError(400, 'layout doit valoir "a4", "a4-landscape" ou "free"');
+        format = layout;
+      }
+      if (markdown === undefined && title === undefined && format === undefined)
+        throw new HttpError(400, "Rien à modifier : donne markdown, title ou layout");
+
+      const md = markdown === undefined ? undefined : text(markdown, 2 * MB);
+      const next = { ...page, updated_at: Date.now() };
+      if (title !== undefined) next.title = text(title, 300);
+      if (format !== undefined) next.layout = format;
+      if (md !== undefined) {
+        const before = mode === "append" ? pageText(page) : "";
+        next.body = before ? `${before}\n\n${md}` : md;
+      }
+
+      const stored = storedEdits(page.import_md);
+      const edit = { id: uuid() };
+      if (md !== undefined) Object.assign(edit, { mode, markdown: md });
+      if (!page.ydoc) {
+        // Page jamais ouverte : son contenu en attente est réécrit (le format suit la ligne de la page,
+        // sauf pour une page partagée, dont le document fait foi).
+        let base = stored ? stored.base : (page.import_md ?? null);
+        let edits = stored ? stored.edits : [];
+        if (md !== undefined && (mode === "replace" || (!edits.length && !/^<!--(html|blocks)-->/.test(base ?? "")))) {
+          base = mode === "append" && base ? `${base}\n\n${md}` : md;
+          if (mode === "replace") edits = edits.filter((e) => !e.mode);
+          delete edit.mode;
+          delete edit.markdown;
+        }
+        if (format !== undefined && share) edit.layout = format;
+        if (edit.mode || "layout" in edit) edits = [...edits, edit];
+        next.import_md = edits.length ? editsMark(base, edits) : base;
+      } else {
+        let edits = stored ? unapplied(stored.edits, page.ydoc) : [];
+        if (md !== undefined && mode === "replace") edits = edits.filter((e) => !e.mode);
+        if (format !== undefined) edit.layout = format;
+        if (edit.mode || "layout" in edit) edits = [...edits, edit];
+        next.import_md = edits.length ? editsMark(null, edits) : null;
+      }
+      if (storedEdits(next.import_md)?.edits.length > MAX_PENDING_EDITS)
+        throw new HttpError(
+          409,
+          "Trop de modifications en attente : ouvre la page dans l'application pour les appliquer",
+        );
+      putRecord(user, "pages", page.id, next);
+      return {
+        id: page.id,
+        title: next.title,
+        layout: pageFormat(next),
+        applied: storedEdits(next.import_md)
+          ? "à l'ouverture de la page dans l'application (tout de suite si elle est ouverte)"
+          : "immédiatement",
+      };
     },
   },
   {

@@ -233,6 +233,245 @@ describe("serveur", () => {
     assert.equal((await call(base, "/mcp", { body: mcp, token: json.token })).status, 401);
   });
 
+  it("décrit les documents en feuilles A4 au connecteur MCP", async () => {
+    const token = await account("gaspard");
+    const { json } = await call(base, "/api/token", { token });
+    const tool = async (name, args) => {
+      const res = await call(base, "/mcp", {
+        token: json.token,
+        body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      });
+      assert.equal(res.json.result.isError, undefined, JSON.stringify(res.json));
+      return JSON.parse(res.json.result.content[0].text);
+    };
+    // Document de page tel que l'éditeur l'enregistre : titre, liste imbriquée, saut de page, tableau.
+    const doc = new Y.Doc();
+    const el = (name, attrs = {}, children = []) => {
+      const node = new Y.XmlElement(name);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      node.insert(0, children);
+      return node;
+    };
+    const txt = (s) => {
+      const t = new Y.XmlText();
+      t.insert(0, s);
+      return t;
+    };
+    const block = (content, ...nested) =>
+      el("blockContainer", {}, [content, ...(nested.length ? [el("blockGroup", {}, nested)] : [])]);
+    doc
+      .getXmlFragment("doc")
+      .insert(0, [
+        el("blockGroup", {}, [
+          block(el("heading", { level: "2" }, [txt("Partie 1")])),
+          block(el("bulletListItem", {}, [txt("puce")]), block(el("bulletListItem", {}, [txt("sous-puce")]))),
+          block(el("pageBreak")),
+          block(
+            el("table", {}, [
+              el("tableRow", {}, [
+                el("tableCell", {}, [el("tableParagraph", {}, [txt("a1")])]),
+                el("tableCell", {}, [el("tableParagraph", {}, [txt("b1")])]),
+              ]),
+              el("tableRow", {}, [
+                el("tableCell", {}, [el("tableParagraph", {}, [txt("a2")])]),
+                el("tableCell", {}, [el("tableParagraph", {}, [txt("b|2")])]),
+              ]),
+            ]),
+          ),
+        ]),
+      ]);
+    doc.getMap("sheet").set("layout", "a4");
+    doc.getMap("sheet").set("margins", { top: 20, right: 15, bottom: 20, left: 15 });
+    const ydoc = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    const data = { id: "a4", title: "Rapport", kind: "note", layout: "a4", ydoc, body: "Partie 1 puce", updated_at: 1 };
+    await call(base, "/api/sync", { token, body: { since: 0, changes: [{ tbl: "pages", id: "a4", at: 1, data }] } });
+
+    const listed = (await tool("list_pages", {})).find((p) => p.id === "a4");
+    assert.equal(listed.layout, "a4");
+    const read = await tool("read_page", { page_id: "a4" });
+    assert.equal(read.layout, "a4");
+    assert.match(read.sheet.format, /A4 portrait/);
+    assert.deepEqual(read.sheet.margins_mm, { top: 20, right: 15, bottom: 20, left: 15 });
+    assert.equal(
+      read.text,
+      "## Partie 1\n\n- puce\n\n  - sous-puce\n\n<!-- saut de page -->\n\n| a1 | b1 |\n| --- | --- |\n| a2 | b\\|2 |",
+    );
+
+    // Une page libre garde son texte brut, sans réglages de feuille.
+    const created = await tool("create_page", { title: "Libre", markdown: "x" });
+    assert.equal(created.layout, null);
+    const free = await tool("read_page", { page_id: created.id });
+    assert.equal(free.layout, null);
+    assert.equal(free.sheet, undefined);
+    // Création d'un document A4 paysage ; un format inconnu est refusé.
+    const landscape = await tool("create_page", {
+      title: "Affiche",
+      markdown: "a\n\n<!-- saut de page -->\n\nb",
+      layout: "a4-landscape",
+    });
+    assert.equal((await tool("list_pages", {})).find((p) => p.id === landscape.id).layout, "a4-landscape");
+    const bad = await call(base, "/mcp", {
+      token: json.token,
+      body: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "create_page", arguments: { title: "x", markdown: "x", layout: "a3" } },
+      },
+    });
+    assert.equal(bad.json.result.isError, true);
+  });
+
+  it("modifie une page existante par le connecteur MCP", async () => {
+    const token = await account("hortense");
+    const { json } = await call(base, "/api/token", { token });
+    const mcp = (name, args) =>
+      call(base, "/mcp", {
+        token: json.token,
+        body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      }).then((res) => res.json.result);
+    const tool = async (name, args) => {
+      const result = await mcp(name, args);
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      return JSON.parse(result.content[0].text);
+    };
+    const record = async (id) => {
+      const { json: pulled } = await call(base, "/api/sync", { token, body: { since: 0 } });
+      return pulled.changes.find((c) => c.tbl === "pages" && c.id === id).data;
+    };
+    const pending = (data) => JSON.parse(data.import_md.slice("<!--nautila-edits-->".length));
+
+    // Page jamais ouverte : son Markdown en attente est simplement réécrit.
+    const { id: fresh } = await tool("create_page", { title: "Brouillon", markdown: "un" });
+    await tool("update_page", { page_id: fresh, markdown: "deux", mode: "append", title: "Fiche" });
+    let data = await record(fresh);
+    assert.equal(data.import_md, "un\n\ndeux");
+    assert.equal(data.title, "Fiche");
+    assert.equal((await tool("read_page", { page_id: fresh })).text, "un\n\ndeux");
+
+    // Page déjà ouverte (document enregistré) : modifications en attente, appliquées par l'application.
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    const words = new Y.XmlText();
+    words.insert(0, "texte ");
+    words.insert(6, "gras", { bold: {} });
+    paragraph.insert(0, [words]);
+    const container = new Y.XmlElement("blockContainer");
+    container.insert(0, [paragraph]);
+    const group = new Y.XmlElement("blockGroup");
+    group.insert(0, [container]);
+    doc.getXmlFragment("doc").insert(0, [group]);
+    const ydoc = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    const page = {
+      id: "p1",
+      title: "Cours",
+      kind: "note",
+      layout: null,
+      ydoc,
+      body: "texte gras",
+      import_md: null,
+      updated_at: 1,
+    };
+    await call(base, "/api/sync", {
+      token,
+      body: { since: 0, changes: [{ tbl: "pages", id: "p1", at: 1, data: page }] },
+    });
+    assert.equal((await tool("read_page", { page_id: "p1" })).text, "texte **gras**");
+
+    const appended = await tool("update_page", { page_id: "p1", markdown: "## Suite", mode: "append" });
+    assert.match(appended.applied, /ouverture/);
+    data = await record("p1");
+    assert.equal(pending(data).edits.length, 1);
+    assert.equal((await tool("read_page", { page_id: "p1" })).text, "texte **gras**\n\n## Suite");
+    await tool("update_page", { page_id: "p1", layout: "a4" });
+    // Un remplacement annule les ajouts encore en attente, mais garde le changement de format.
+    await tool("update_page", { page_id: "p1", markdown: "Nouveau" });
+    data = await record("p1");
+    assert.deepEqual(
+      pending(data).edits.map((e) => [e.mode ?? null, e.layout ?? null]),
+      [
+        [null, "a4"],
+        ["replace", null],
+      ],
+    );
+    assert.equal(data.layout, "a4");
+    assert.equal((await tool("read_page", { page_id: "p1" })).text, "Nouveau");
+
+    // Un appareil qui n'a pas encore vu les modifications ne les efface pas en envoyant la page.
+    const [first, second] = pending(data).edits;
+    await call(base, "/api/sync", {
+      token,
+      body: {
+        since: 0,
+        changes: [{ tbl: "pages", id: "p1", at: Date.now() + 1000, data: { ...page, title: "Cours 2" } }],
+      },
+    });
+    data = await record("p1");
+    assert.equal(data.title, "Cours 2");
+    assert.deepEqual(
+      pending(data).edits.map((e) => e.id),
+      [first.id, second.id],
+    );
+    // Une fois appliquées (notées dans le document), elles ne sont plus gardées.
+    doc.getMap("nautila-edits").set(first.id, 1);
+    doc.getMap("nautila-edits").set(second.id, 1);
+    const applied = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    await call(base, "/api/sync", {
+      token,
+      body: {
+        since: 0,
+        changes: [{ tbl: "pages", id: "p1", at: Date.now() + 2000, data: { ...page, ydoc: applied } }],
+      },
+    });
+    assert.equal((await record("p1")).import_md, null);
+
+    // Refus : rien à modifier, format inconnu, page verrouillée, base de données.
+    assert.equal((await mcp("update_page", { page_id: "p1" })).isError, true);
+    assert.equal((await mcp("update_page", { page_id: "p1", layout: "a3" })).isError, true);
+    const locked = { ...page, id: "p2", locked: 1 };
+    const db = { ...page, id: "p3", kind: "database" };
+    await call(base, "/api/sync", {
+      token,
+      body: {
+        since: 0,
+        changes: [
+          { tbl: "pages", id: "p2", at: 1, data: locked },
+          { tbl: "pages", id: "p3", at: 1, data: db },
+        ],
+      },
+    });
+    assert.equal((await mcp("update_page", { page_id: "p2", markdown: "x" })).isError, true);
+    assert.equal((await mcp("update_page", { page_id: "p3", markdown: "x" })).isError, true);
+  });
+
+  it("refuse de modifier par le MCP une page partagée en lecture seule", async () => {
+    const owner = await account("isidore");
+    const guest = await account("jeanne");
+    const { json: share } = await call(base, "/api/share", { token: owner, body: { title: "T", ydoc: null } });
+    await call(base, `/api/share/${share.id}`, { token: guest, body: {} });
+    const { json } = await call(base, "/api/token", { token: guest });
+    const page = { id: "s1", title: "T", kind: "note", ydoc: null, share_id: share.id, updated_at: 1 };
+    await call(base, "/api/sync", {
+      token: guest,
+      body: { since: 0, changes: [{ tbl: "pages", id: "s1", at: 1, data: page }] },
+    });
+    const update = () =>
+      call(base, "/mcp", {
+        token: json.token,
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "update_page", arguments: { page_id: "s1", markdown: "x" } },
+        },
+      }).then((res) => res.json.result);
+    assert.equal((await update()).isError, undefined);
+    await call(base, `/api/share/${share.id}/access`, { token: owner, body: { access: "view" } });
+    const refused = await update();
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /lecture seule/);
+  });
+
   it("change le mot de passe et ferme les autres sessions", async () => {
     const first = await account("emma");
     const second = (await call(base, "/api/login", { body: { username: "emma", password: PASSWORD }, headers: fromNewIp() }))

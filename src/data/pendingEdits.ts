@@ -1,0 +1,66 @@
+import type * as Y from "yjs";
+import { pageLayout, type PageLayout } from "./pages";
+
+/**
+ * Modifications d'une page existante demandées par un connecteur IA (outil `update_page` du serveur).
+ * Le serveur ne sait pas écrire dans le document d'une page : il les range dans `import_md`, derrière
+ * ce repère, et l'application les applique comme une vraie édition à l'ouverture de la page (ou tout
+ * de suite si elle est ouverte). Chaque modification a un identifiant, noté dans le document une fois
+ * appliquée (carte `EDITS_MAP`) : un autre appareil ou un participant ne l'applique pas une seconde
+ * fois, et le serveur sait lesquelles restent à faire.
+ */
+export const EDITS_MARK = "<!--nautila-edits-->";
+export const EDITS_MAP = "nautila-edits";
+
+export type PendingEdit = {
+  id: string;
+  /** "replace" : le Markdown remplace tout le contenu ; "append" : il s'ajoute à la fin. */
+  mode?: "replace" | "append";
+  markdown?: string;
+  /** Format demandé (null : page libre) ; absent : inchangé. */
+  layout?: PageLayout | null;
+};
+
+/** `base` : contenu d'une page jamais ouverte (Markdown, ou avec les repères HTML/blocs de l'import). */
+export type PendingEdits = { base: string | null; edits: PendingEdit[] };
+
+function cleanEdit(raw: unknown): PendingEdit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || !r.id) return null;
+  const edit: PendingEdit = { id: r.id };
+  if ((r.mode === "replace" || r.mode === "append") && typeof r.markdown === "string") {
+    edit.mode = r.mode;
+    edit.markdown = r.markdown;
+  }
+  if (r.layout === null || pageLayout(r.layout)) edit.layout = pageLayout(r.layout);
+  return edit;
+}
+
+/** Lit le contenu en attente d'une page ; null s'il ne porte pas de modifications. */
+export function readPendingEdits(stored: string | null | undefined): PendingEdits | null {
+  if (!stored?.startsWith(EDITS_MARK)) return null;
+  try {
+    const raw = JSON.parse(stored.slice(EDITS_MARK.length)) as { base?: unknown; edits?: unknown };
+    const edits = Array.isArray(raw.edits) ? raw.edits.map(cleanEdit).filter((e): e is PendingEdit => !!e) : [];
+    return { base: typeof raw.base === "string" ? raw.base : null, edits };
+  } catch {
+    return { base: null, edits: [] };
+  }
+}
+
+const appliedMap = (doc: Y.Doc) => doc.getMap<number>(EDITS_MAP);
+
+/** Modifications pas encore appliquées à ce document. */
+export const editsToApply = (doc: Y.Doc, edits: PendingEdit[]) => edits.filter((e) => !appliedMap(doc).has(e.id));
+
+/** Note dans le document qu'une modification est faite. */
+export function markApplied(doc: Y.Doc, id: string) {
+  appliedMap(doc).set(id, Date.now());
+}
+
+/** Modifications en attente lues à l'ouverture d'une page, appliquées par son éditeur. */
+export const pendingEdits = new Map<string, PendingEdit[]>();
+
+/** Événement (détail : identifiant de la page) : de nouvelles modifications sont arrivées par la synchronisation. */
+export const PENDING_EDITS_EVENT = "nautila-pending-edits";

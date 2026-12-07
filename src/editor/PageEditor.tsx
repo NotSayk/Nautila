@@ -55,11 +55,21 @@ import { currentSection, pageBreakShortcut, setTextSpacers, sheetSpacers, type T
 import { askCitePicker, SyncChain } from "./extras";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
-import { lastTextBlock } from "./parse";
+import { lastTextBlock, splitPageBreaks } from "./parse";
 import { resolveFileUrl, saveFile, watchSharedFiles } from "../data/files";
-import { createPage, savePageContent } from "../data/pages";
+import { createPage, getPageDoc, savePageContent } from "../data/pages";
 import { PAGE_LINK } from "../data/importer";
 import { pendingBlocks, pendingHtml, pendingMarkdown } from "../data/templates";
+import {
+  editsToApply,
+  markApplied,
+  PENDING_EDITS_EVENT,
+  pendingEdits,
+  readPendingEdits,
+  type PendingEdit,
+} from "../data/pendingEdits";
+import { snapshot } from "../data/versions";
+import { writeDocLayout } from "./sheetSettings";
 import { useT } from "../i18n";
 import { useStore } from "../store";
 import { REMOTE_DOC_EVENT } from "../sync/engine";
@@ -88,6 +98,15 @@ function knownLanguages<T extends { type: string; props?: any; content?: any; ch
   }));
 }
 
+/** Blocs d'un texte Markdown ; les repères de saut de page deviennent de vrais sauts de page (feuilles A4). */
+function markdownBlocks(editor: NautilaEditor, markdown: string) {
+  const parsed = splitPageBreaks(markdown).flatMap((part, i) => [
+    ...(i > 0 ? [{ type: "pageBreak" }] : []),
+    ...editor.tryParseMarkdownToBlocks(part),
+  ]);
+  return knownLanguages(parsed as never) as never;
+}
+
 /** Origine des modifications reçues d'un autre exemplaire du même contenu. */
 const LOCAL_ECHO = "local-echo";
 
@@ -105,10 +124,11 @@ function userColor(name: string) {
  * doit pouvoir finir.
  */
 const pendingDestroy = new WeakMap<Y.Doc, ReturnType<typeof setTimeout>>();
-function releaseDoc(doc: Y.Doc, awareness: Awareness) {
+function releaseDoc(doc: Y.Doc, awareness: Awareness, onDestroy?: () => void) {
   pendingDestroy.set(
     doc,
     setTimeout(() => {
+      onDestroy?.();
       try {
         awareness.destroy();
         doc.destroy();
@@ -118,6 +138,15 @@ function releaseDoc(doc: Y.Doc, awareness: Awareness) {
     }, 1000),
   );
 }
+
+/**
+ * Document de chaque page dont l'éditeur vient d'être démonté. L'éditeur est remonté quand la mise
+ * en page change (page libre ↔ feuilles A4, y compris choisie par un autre participant) : il reprend
+ * alors ce document, avec tout ce qui a été écrit depuis l'ouverture, au lieu de repartir du contenu
+ * chargé à l'ouverture (et de l'enregistrer par-dessus le texte récent).
+ */
+type LiveDoc = { initial: string | null; doc: Y.Doc; awareness: Awareness; mounted: number };
+const liveDocs = new Map<string, LiveDoc>();
 
 /** Entrées regroupées (ordre du premier élément de chaque groupe) : un groupe n'apparaît qu'une fois. */
 function byGroup<T extends { group?: string }>(items: T[]): T[] {
@@ -206,20 +235,38 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
   const dark = useStore((s) => s.dark);
   const pages = useStore((s) => s.pages);
 
-  const doc = useMemo(() => {
+  // (Seulement pour l'éditeur principal de la page : l'ancien est encore monté quand le nouveau se crée.)
+  const reusable = !embedded && !ephemeral;
+  const live = useMemo(() => {
+    const previous = reusable ? liveDocs.get(pageId) : undefined;
+    if (previous && previous.initial === initialDoc) return previous;
     const d = new Y.Doc();
     if (initialDoc) Y.applyUpdate(d, fromBase64(initialDoc));
-    return d;
+    const entry: LiveDoc = { initial: initialDoc, doc: d, awareness: new Awareness(d), mounted: 0 };
+    if (reusable) liveDocs.set(pageId, entry);
+    return entry;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDoc]);
-  const awareness = useMemo(() => new Awareness(doc), [doc]);
+  const { doc, awareness } = live;
+  const reusableRef = useRef(reusable);
+  reusableRef.current = reusable;
+  const editableRef = useRef(editable);
+  editableRef.current = editable;
   useEffect(() => {
     onDoc?.(doc);
     return () => onDoc?.(null);
   }, [doc, onDoc]);
   useEffect(() => {
     clearTimeout(pendingDestroy.get(doc));
-    return () => releaseDoc(doc, awareness);
-  }, [doc, awareness]);
+    live.mounted++;
+    return () => {
+      live.mounted--;
+      releaseDoc(doc, awareness, () => {
+        if (live.mounted === 0 && liveDocs.get(pageId) === live) liveDocs.delete(pageId);
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live]);
   const username = useStore((s) => s.sync.username);
   const initialName = useRef(username);
   initialName.current = username;
@@ -235,6 +282,12 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
   // Session en direct : ouverte tant que la page partagée est affichée et le compte connecté.
   const shareStateRef = useRef(onShareState);
   shareStateRef.current = onShareState;
+  /** Page partagée : version des autres reçue (les modifications en attente peuvent alors s'appliquer). */
+  const shareSynced = useMemo(
+    () => ({ shareId: null as string | null, done: false, waiting: null as (() => void) | null }),
+    [],
+  );
+  shareSynced.shareId = shareId && connected ? shareId : null;
   useEffect(() => {
     if (!shareId || !connected) return;
     const state: { online: boolean; peers: number; role: ShareRole } = {
@@ -245,7 +298,13 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     const report = (patch: Partial<typeof state>) => shareStateRef.current?.({ ...Object.assign(state, patch) });
     const stop = startShareSession(shareId, doc, awareness, {
       onPeers: (peers) => report({ peers }),
-      onState: (online) => report({ online }),
+      onState: (online) => {
+        if (online && !shareSynced.done) {
+          shareSynced.done = true;
+          shareSynced.waiting?.();
+        }
+        report({ online });
+      },
       onRole: (role) => report({ role }),
     });
     return () => {
@@ -444,14 +503,71 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     } else if (markdown !== undefined) {
       pendingMarkdown.delete(pageId);
       const current = editorRef.current;
-      current.replaceBlocks(current.document, knownLanguages(current.tryParseMarkdownToBlocks(markdown)));
+      current.replaceBlocks(current.document, markdownBlocks(current, markdown));
     } else if (saveOnMount) {
       dirty = true;
       void save();
     }
+
+    // Modifications demandées par un connecteur IA (voir data/pendingEdits.ts). Une page partagée
+    // attend d'avoir reçu la version des autres : remplacer une copie en retard doublerait le texte.
+    let queued: PendingEdit[] = [];
+    let editsTimer: ReturnType<typeof setTimeout> | undefined;
+    const applyEdits = () => {
+      clearTimeout(editsTimer);
+      shareSynced.waiting = null;
+      const todo = editsToApply(doc, queued);
+      queued = [];
+      if (disposed || !editableRef.current) return;
+      pendingEdits.delete(pageId);
+      if (!todo.length) return;
+      const current = editorRef.current;
+      // Version gardée juste avant : la modification se défait depuis l'historique de la page.
+      try {
+        void snapshot(pageId, toBase64(Y.encodeStateAsUpdate(doc)), extract(current.document as never).body, true);
+      } catch {
+        /* historique indisponible : la modification est faite quand même */
+      }
+      for (const edit of todo) {
+        if (edit.mode && edit.markdown !== undefined) {
+          const blocks = markdownBlocks(current, edit.markdown);
+          const all = current.document;
+          const last = all[all.length - 1];
+          const blank = all.length === 1 && last.type === "paragraph" && !(last.content as unknown[])?.length;
+          if (edit.mode === "replace" || blank || !last) current.replaceBlocks(all, blocks);
+          else current.insertBlocks(blocks, last, "after");
+        }
+        doc.transact(() => {
+          if (edit.layout !== undefined) writeDocLayout(doc, edit.layout);
+          markApplied(doc, edit.id);
+        });
+      }
+    };
+    const takeEdits = (edits: PendingEdit[]) => {
+      queued.push(...edits);
+      if (!shareSynced.shareId || shareSynced.done) return applyEdits();
+      shareSynced.waiting = applyEdits;
+      clearTimeout(editsTimer);
+      editsTimer = setTimeout(applyEdits, 8000);
+    };
+    // (Retirées de la liste une fois appliquées seulement : l'éditeur peut être remplacé avant,
+    // quand le format de la feuille arrive avec le document partagé.)
+    const opening = reusableRef.current ? pendingEdits.get(pageId) : undefined;
+    if (opening) takeEdits(opening);
+    const onEdits = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== pageId || !reusableRef.current) return;
+      void getPageDoc(pageId).then(({ markdown }) => {
+        const pending = readPendingEdits(markdown);
+        if (pending?.edits.length && !disposed) takeEdits(pending.edits);
+      });
+    };
+    window.addEventListener(PENDING_EDITS_EVENT, onEdits);
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", flush);
     return () => {
+      clearTimeout(editsTimer);
+      if (shareSynced.waiting === applyEdits) shareSynced.waiting = null;
+      window.removeEventListener(PENDING_EDITS_EVENT, onEdits);
       doc.off("update", onUpdate);
       window.removeEventListener(REMOTE_DOC_EVENT, onRemote);
       document.removeEventListener("visibilitychange", onHide);

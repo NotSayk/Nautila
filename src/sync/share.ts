@@ -7,6 +7,7 @@ import {
 import * as Y from "yjs";
 import { db } from "../db";
 import { createPage, updatePageMeta } from "../data/pages";
+import { storedDocLayout } from "../editor/sheetSettings";
 import { fromBase64, toBase64 } from "../util/base64";
 import { getSyncState, REMOTE_DOC_EVENT, SyncError } from "./engine";
 import { sharePath, validShareId } from "./ids";
@@ -62,7 +63,8 @@ export async function joinShare(shareId: string, invite?: string): Promise<strin
   ]);
   if (existing) return existing.id;
   const share = await post<{ title: string; ydoc: string }>(path, invite ? { invite } : {});
-  const page = await createPage({ title: share.title });
+  // Le format (feuille A4…) est dans le document : la page arrive déjà sous sa forme.
+  const page = await createPage({ title: share.title, layout: storedDocLayout(share.ydoc) ?? null });
   await db().run("UPDATE pages SET ydoc = ?, share_id = ? WHERE id = ?", [share.ydoc, shareId, page.id]);
   return page.id;
 }

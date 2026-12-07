@@ -38,10 +38,11 @@ import type * as Y from "yjs";
 import { InkLayer } from "../editor/InkLayer";
 import { inkArray, inkByBlock } from "../editor/ink";
 import type { TextSpacer } from "../editor/pageFlow";
-import { useSheetSettings, writeSheetSettings } from "../editor/sheetSettings";
+import { effectiveLayout, useSheetSettings, writeDocLayout, writeSheetSettings } from "../editor/sheetSettings";
 import { download } from "../data/backup";
 import { saveFile } from "../data/files";
 import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
+import { pendingEdits, readPendingEdits } from "../data/pendingEdits";
 import {
   deleteTemplate,
   listTemplates,
@@ -204,7 +205,12 @@ export function PageView({ id }: { id: string }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   /** Document Yjs de l'éditeur (dessins) et mode dessin. */
-  const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
+  // (Avec la page à laquelle il appartient : au changement de page, l'ancien document reste un instant.)
+  const [ydocOf, setYdocOf] = useState<{ doc: Y.Doc; page: string } | null>(null);
+  const ydoc = ydocOf?.page === id ? ydocOf.doc : null;
+  const idRef = useRef(id);
+  idRef.current = id;
+  const setYdoc = useCallback((doc: Y.Doc | null) => setYdocOf(doc && { doc, page: idRef.current }), []);
   const [drawing, setDrawing] = useState(false);
   const stopDrawing = useCallback(() => setDrawing(false), []);
   /** Réglages de la page en feuilles A4 (titre affiché, marges, page de garde, numérotation). */
@@ -237,8 +243,13 @@ export function PageView({ id }: { id: string }) {
 
   useEffect(() => {
     let live = true;
-    getPageDoc(id).then(({ ydoc, markdown }) => {
+    getPageDoc(id).then(({ ydoc, markdown: stored }) => {
       if (!live) return;
+      // Modifications demandées par un connecteur IA : appliquées par l'éditeur, après le contenu de base.
+      const pending = readPendingEdits(stored);
+      if (pending) pendingEdits.set(id, pending.edits);
+      else pendingEdits.delete(id);
+      const markdown = pending ? pending.base : stored;
       // Page créée hors de l'application (connecteur IA) : son Markdown est mis en forme à l'ouverture.
       if (ydoc === null && markdown?.startsWith(BLOCKS_MARK)) {
         try {
@@ -251,7 +262,7 @@ export function PageView({ id }: { id: string }) {
       else if (ydoc === null && markdown) pendingMarkdown.set(id, markdown);
       setDoc({ ydoc, rev: 0 });
       if (ydoc === null) void listTemplates().then((list) => live && setCustom(list));
-      setPristine(ydoc === null && !markdown);
+      setPristine(ydoc === null && !markdown && !pending?.edits.length);
     });
     backlinks(id).then((rows) => live && setMentions(rows));
     return () => {
@@ -260,7 +271,19 @@ export function PageView({ id }: { id: string }) {
   }, [id]);
 
   // Feuille A4 : marges, en-tête et pied de page sont ceux de l'impression (réglages synchronisés).
-  const layout = page?.kind === "database" ? null : pageLayout(page?.layout);
+  // Page partagée : le format voyage dans le document (voir sheetSettings.ts).
+  const layout = page?.kind === "database" ? null : effectiveLayout(page?.layout, !!page?.share_id, sheetSettings);
+  const localLayout = pageLayout(page?.layout);
+  const canWrite = !!page && !page.locked && !readOnly;
+  useEffect(() => {
+    if (!ydoc || !page || page.kind === "database") return;
+    if (page.share_id && sheetSettings.layout !== undefined && sheetSettings.layout !== localLayout)
+      // Format choisi par un autre participant : repris sur cet appareil (liste des pages, impression…).
+      void updatePageMeta(page.id, { layout: sheetSettings.layout }).then(refreshPages);
+    else if (sheetSettings.layout === undefined && localLayout && canWrite)
+      // Feuille A4 réglée avant que le format ne soit gardé dans le document : il y est ajouté.
+      writeDocLayout(ydoc, localLayout);
+  }, [ydoc, page, sheetSettings.layout, localLayout, canWrite, refreshPages]);
   useEffect(() => {
     if (!layout || printOpen) return;
     let live = true;
@@ -290,6 +313,7 @@ export function PageView({ id }: { id: string }) {
     );
 
   const saveMeta = async (patch: PagePatch) => {
+    if (patch.layout !== undefined && ydoc && canWrite) writeDocLayout(ydoc, pageLayout(patch.layout));
     await updatePageMeta(id, patch);
     await refreshPages();
   };

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import type * as Y from "yjs";
+import * as Y from "yjs";
+import { pageLayout, type PageLayout } from "../data/pages";
+import { fromBase64 } from "../util/base64";
 
 /**
  * Réglages d'une page affichée en feuilles A4, gardés dans le document de la page (synchronisés
@@ -15,6 +17,11 @@ export type SheetSettings = {
   cover: boolean;
   /** Numéro de la première feuille. */
   firstNumber: number;
+  /**
+   * Format de la page tel que le document le porte (pour qu'il suive le partage) : null pour une
+   * page libre, undefined si le document ne le dit pas (page jamais réglée depuis).
+   */
+  layout?: PageLayout | null;
 };
 
 export const DEFAULT_SHEET: SheetSettings = { showTitle: false, margins: null, cover: false, firstNumber: 1 };
@@ -36,6 +43,7 @@ export function cleanSheetSettings(raw: Record<string, unknown>): SheetSettings 
         : null,
     cover: raw.cover === true,
     firstNumber: Number.isInteger(first) ? Math.min(9999, Math.max(0, first)) : 1,
+    ...(raw.layout === FREE ? { layout: null } : pageLayout(raw.layout) ? { layout: pageLayout(raw.layout) } : {}),
   };
 }
 
@@ -54,6 +62,35 @@ export function writeSheetSettings(doc: Y.Doc, patch: Partial<SheetSettings>) {
       else map.set(k, v);
     }
   });
+}
+
+/** Valeur gardée dans le document pour une page libre (l'absence de valeur veut dire « inconnu »). */
+const FREE = "free";
+
+/** Écrit le format de la page dans son document : il voyage ainsi avec le partage. */
+export function writeDocLayout(doc: Y.Doc, layout: PageLayout | null) {
+  const value = layout ?? FREE;
+  if (sheetMap(doc).get("layout") !== value) sheetMap(doc).set("layout", value);
+}
+
+/** Format porté par un document enregistré (base64), ou undefined s'il n'en porte pas. */
+export function storedDocLayout(ydoc: string | null | undefined): PageLayout | null | undefined {
+  if (!ydoc) return undefined;
+  try {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, fromBase64(ydoc));
+    return readSheetSettings(doc).layout;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Format à afficher : pour une page partagée, celui que porte le document (choisi par n'importe
+ * quel participant) ; sinon celui de la page sur cet appareil.
+ */
+export function effectiveLayout(local: unknown, shared: boolean, settings: SheetSettings): PageLayout | null {
+  return shared && settings.layout !== undefined ? settings.layout : pageLayout(local);
 }
 
 /** Réglages courants, suivis en direct (autre appareil, annulation). */

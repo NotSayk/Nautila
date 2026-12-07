@@ -73,3 +73,27 @@ export function lastTextBlock<T extends { type: string; content?: unknown; child
   if (!last || last.type === "codeBlock" || !Array.isArray(last.content)) return null;
   return last;
 }
+
+/**
+ * Repères de saut de page dans un Markdown importé (pages créées par le connecteur MCP, voir
+ * server/index.mjs : `<!-- saut de page -->`), avec les écritures courantes d'autres outils.
+ */
+const PAGE_BREAK_LINE =
+  /^\s*(?:<!--\s*(?:saut de page|page ?break|new ?page)\s*-->|\\(?:newpage|pagebreak|clearpage))\s*$/i;
+
+/** Découpe un Markdown à chaque repère de saut de page (hors blocs de code). */
+export function splitPageBreaks(markdown: string): string[] {
+  const parts: string[] = [];
+  let current: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split("\n")) {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (mark && (!fence || mark.startsWith(fence))) fence = fence ? null : mark;
+    if (!fence && PAGE_BREAK_LINE.test(line)) {
+      parts.push(current.join("\n"));
+      current = [];
+    } else current.push(line);
+  }
+  parts.push(current.join("\n"));
+  return parts;
+}

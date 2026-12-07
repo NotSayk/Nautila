@@ -114,9 +114,11 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Partage en direct : plusieurs comptes modifient la même page, avec curseurs nommés. Le propriétaire
   choisit qui peut modifier, qui ne fait que lire, et peut retirer un participant. Une page partagée se
   met à jour même fermée (au lancement, à la reconnexion), et ses images et fichiers sont visibles de tous.
+  Son format (feuilles A4 portrait ou paysage, page libre) voyage avec elle.
 - Onglets : plusieurs pages ouvertes côte à côte, rouvertes au lancement.
 - Lien public en lecture seule, consultable sans compte.
-- Connecteur MCP : Claude ou Codex lisent les notes et créent flashcards, quiz et fiches.
+- Connecteur MCP : Claude ou Codex lisent les notes, créent flashcards, quiz et fiches, et modifient les
+  pages existantes, documents en feuilles A4 compris.
 - Interface en français et en anglais, thème clair et sombre.
 
 ## Pas encore fait
@@ -235,7 +237,17 @@ Les deux passent par le serveur de synchronisation, donc demandent un compte.
   du jeton de synchronisation et se révoque depuis la même boîte.
 
 Outils exposés : `search_notes`, `list_pages`, `read_page`, `create_flashcards`, `create_quiz`,
-`create_page`, `list_tasks`, `list_files`, `get_file`.
+`create_page`, `update_page`, `list_tasks`, `list_files`, `get_file`.
+
+- `read_page` rend la page en Markdown (titres, listes, tableaux, gras, liens). Pour un document en
+  feuilles A4, il donne aussi le format, les marges et les sauts de page (`<!-- saut de page -->`).
+- `create_page` et `update_page` acceptent `layout` : `a4`, `a4-landscape` (et `free` pour
+  `update_page`).
+- `update_page` remplace le contenu d'une page (`mode: "replace"`) ou y ajoute du texte (`"append"`),
+  et change son titre ou son format. Le serveur ne réécrit pas le document lui-même : la modification
+  attend la prochaine ouverture de la page dans l'application (elle s'applique tout de suite si la page
+  est ouverte), et la version d'avant reste dans l'historique de la page. Refusée sur une page
+  verrouillée, une base de données, ou une page partagée en lecture seule.
 
 ## Raccourcis
 
