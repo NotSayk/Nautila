@@ -1,11 +1,6 @@
+import { EMPTY_CELL_WIDTH } from "@blocknote/core";
 import { TableHandlesExtension } from "@blocknote/core/extensions";
-import {
-  ExtendButton,
-  useBlockNoteEditor,
-  useComponentsContext,
-  useExtension,
-  useExtensionState,
-} from "@blocknote/react";
+import { useBlockNoteEditor, useComponentsContext, useExtension, useExtensionState } from "@blocknote/react";
 import type { ExtendButtonProps } from "@blocknote/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
@@ -43,6 +38,16 @@ function refreshTableHandles(editor: NautilaEditor) {
 function focusEditor(editor: NautilaEditor) {
   const view = editor.prosemirrorView;
   if (view && !view.isDestroyed && !view.hasFocus()) view.focus();
+}
+
+/**
+ * Nombre de colonnes ajoutées pour un écart donné (en largeurs de cellule vide), arrondi avec une
+ * marge pour ne pas hésiter entre deux valeurs (même règle que BlockNote).
+ */
+function snapCount(x: number, margin = 0.3) {
+  const low = Math.floor(x) + margin;
+  const high = Math.ceil(x) - margin;
+  return x >= low && x <= high ? Math.round(x) : x < low ? Math.floor(x) : Math.ceil(x);
 }
 
 /** Distance (px à l'écran) en dessous de laquelle le pointeur « tient » le bord d'une ligne. */
@@ -109,6 +114,8 @@ export function dragRow(editor: NautilaEditor, edge: Edge, startY: number, onDon
   let moved = false;
   document.documentElement.classList.add("nt-row-resizing");
   const move = (e: PointerEvent) => {
+    // Relâchement perdu (bouton redessiné, fenêtre quittée…) : le glisser s'arrête là.
+    if (!(e.buttons & 1)) return up();
     if (!moved && Math.abs(e.clientY - startY) < 3) return;
     moved = true;
     height = Math.max(1, Math.round(startHeight + (e.clientY - startY) / scale));
@@ -261,7 +268,7 @@ export function TableExtendButton(props: ExtendButtonProps) {
   // place le « + » sous le cadre du tableau, au milieu d'elles. Il descend sous la vraie dernière rangée.
   useLayoutEffect(() => {
     const button = wrapper.current?.firstElementChild as HTMLElement | null;
-    if (!button) return;
+    if (!button || props.orientation === "addOrRemoveColumns") return;
     const outer =
       block && editor.prosemirrorView?.dom.querySelector(`.bn-block-outer[data-id="${CSS.escape(block.id)}"]`);
     const tbody = outer?.querySelector<HTMLElement>("table > tbody");
@@ -271,10 +278,73 @@ export function TableExtendButton(props: ExtendButtonProps) {
       tbody && last ? (last.getBoundingClientRect().bottom - tbody.getBoundingClientRect().bottom) / (scale || 1) : 0;
     button.style.translate = shift > 0.5 ? `0 ${Math.round(shift)}px` : "";
   });
-  if (props.orientation === "addOrRemoveColumns") return <ExtendButton {...props} />;
   if (!editor.isEditable) return null;
+  const columns = props.orientation === "addOrRemoveColumns";
+
+  // Colonnes : un clic en ajoute une ; tiré, le « + » en ajoute ou en retire (les vides) au fil du
+  // pointeur, comme dans BlockNote, mais avec des événements « pointer » (sous Firefox, le bouton de
+  // BlockNote perdait le relâchement quand il était redessiné pendant le glisser, et gardait
+  // les poignées figées) et à l'échelle de la feuille.
+  const onColumnsDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !block) return;
+    const start = editor.getBlock(block.id) as typeof block | undefined;
+    if (!start || start.type !== "table") return;
+    const outer = editor.prosemirrorView.dom.querySelector(`.bn-block-outer[data-id="${CSS.escape(block.id)}"]`);
+    const table = outer?.querySelector<HTMLElement>("table");
+    const scale = table && table.offsetWidth ? table.getBoundingClientRect().width / table.offsetWidth || 1 : 1;
+    const cropped = tableHandles.cropEmptyRowsOrColumns(start, "columns");
+    const original = start.content.rows[0]?.cells.length ?? 0;
+    const kept = cropped[0]?.cells.length ?? 0;
+    const startX = e.clientX;
+    let moved = false;
+    // Le bouton peut être redessiné pendant le glisser : la page entière garde le pointeur.
+    const holder = document.documentElement;
+    try {
+      holder.setPointerCapture(e.pointerId);
+    } catch {
+      // (pointeur déjà relâché)
+    }
+    tableHandles.freezeHandles();
+    props.hideOtherElements(true);
+    const move = (ev: PointerEvent) => {
+      if (!(ev.buttons & 1)) return up();
+      const dx = (ev.clientX - startX) / scale;
+      if (!moved && Math.abs(dx) < 3) return;
+      moved = true;
+      const wanted = original + snapCount(dx / EMPTY_CELL_WIDTH);
+      const current = editor.getBlock(block.id) as typeof block | undefined;
+      if (!current || current.type !== "table" || wanted < kept || wanted <= 0) return;
+      if (wanted === (current.content.rows[0]?.cells.length ?? 0)) return;
+      const rows = tableHandles.addRowsOrColumns(
+        { ...start, content: { ...start.content, rows: cropped } },
+        "columns",
+        wanted - kept,
+      );
+      editor.updateBlock(current, { type: "table", content: { ...current.content, rows } } as never);
+      editor.setTextCursorPosition(current.id);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (holder.hasPointerCapture(e.pointerId)) holder.releasePointerCapture(e.pointerId);
+      props.hideOtherElements(false);
+      tableHandles.unfreezeHandles();
+      const current = editor.getBlock(block.id) as typeof block | undefined;
+      if (!moved && current?.type === "table")
+        editor.updateBlock(current, {
+          type: "table",
+          content: { ...current.content, rows: tableHandles.addRowsOrColumns(current, "columns", 1) },
+        } as never);
+      focusEditor(editor);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (columns) return onColumnsDown(e);
     if (e.button !== 0 || !block) return;
     e.preventDefault();
     const outer = editor.prosemirrorView.dom.querySelector(`.bn-block-outer[data-id="${CSS.escape(block.id)}"]`);
@@ -298,9 +368,20 @@ export function TableExtendButton(props: ExtendButtonProps) {
 
   return (
     // (display: contents : l'enveloppe ne sert qu'à recevoir le pointeur, sans changer la mise en page.)
-    <div ref={wrapper} className="contents" onPointerDown={onPointerDown}>
+    // (Colonnes : c'est mousedown qui est annulé, pas pointerdown, qui couperait les événements souris
+    // dont BlockNote se sert jusqu'au relâchement, et celui-ci peut se perdre.)
+    <div
+      ref={wrapper}
+      className="contents"
+      onPointerDown={onPointerDown}
+      onMouseDown={(e) => columns && e.preventDefault()}
+    >
       <Components.TableHandle.ExtendButton
-        className="bn-extend-button bn-extend-button-add-remove-rows nt-row-extend"
+        className={
+          columns
+            ? "bn-extend-button bn-extend-button-add-remove-columns"
+            : "bn-extend-button bn-extend-button-add-remove-rows nt-row-extend"
+        }
         onClick={() => {}}
         onMouseDown={() => {}}
       >
