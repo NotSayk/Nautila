@@ -1204,6 +1204,16 @@ body.resizing-sidebar {
   }
 }
 
+/* « + » d'ajout de colonnes : posé juste à droite du tableau, il ne doit pas couvrir son bord, que
+   l'on tire pour élargir la dernière colonne (sur une feuille réduite, il le chevauchait). */
+.bn-root div[data-floating-ui-focusable]:has(> .bn-extend-button-add-remove-columns) {
+  pointer-events: none;
+}
+.bn-root .bn-extend-button-add-remove-columns {
+  pointer-events: auto;
+  margin-left: 6px;
+}
+
 /* Hauteur des lignes de tableau tirée à la souris (voir src/editor/TableRowResize.tsx). */
 .nt-row-resize,
 .nt-row-resize * {

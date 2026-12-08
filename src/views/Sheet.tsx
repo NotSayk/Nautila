@@ -450,10 +450,20 @@ export function SheetStage({
         }
       }
       for (const [id, shifts] of rowShift) {
+        const table = `.${scope} .bn-block-outer[data-id="${safeId(id)}"] table`;
+        // Bordures séparées : celles d'un tableau à bordures fusionnées sont dessinées par le tableau,
+        // et resteraient en place pendant que les rangées descendent (le texte passerait sur les traits).
+        // Chaque cellule trace son bord droit et son bas ; la première colonne et la première rangée de
+        // chaque morceau tracent aussi le gauche et le haut.
+        css += `\n${table} { border-collapse: separate; border-spacing: 0; }`;
+        css += `\n${table} :is(td, th) { border-top-width: 0; border-left-width: 0; }`;
+        css += `\n${table} tr > :is(td, th):first-child { border-left-width: 1px; }`;
+        css += `\n${table} tr:first-child > :is(td, th) { border-top-width: 1px; }`;
         let total = 0;
         for (const { index, height } of shifts) {
           total += height;
-          css += `\n.${scope} .bn-block-outer[data-id="${safeId(id)}"] tr:nth-child(n+${index + 1}) { transform: translateY(${Math.round(total)}px); }`;
+          css += `\n${table} tr:nth-child(n+${index + 1}) { transform: translateY(${Math.round(total)}px); }`;
+          css += `\n${table} tr:nth-child(${index + 1}) > :is(td, th) { border-top-width: 1px; }`;
         }
       }
       setSpacers(text);

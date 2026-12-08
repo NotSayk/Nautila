@@ -167,6 +167,42 @@ export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; e
         props: { rowHeights: setRowHeight((block.props as Record<string, unknown>).rowHeights, edge.index, null) },
       } as never);
     };
+    // Colonnes (redimensionnées par prosemirror-tables) : sur une feuille réduite ou zoomée, l'écart
+    // du pointeur est ramené à la taille réelle, pour que le bord suive la souris. Pendant le glisser,
+    // les mouvements reçus sont remplacés par des copies corrigées.
+    const copies = new WeakSet<Event>();
+    let stopColumn: (() => void) | null = null;
+    const onColumnDown = (e: MouseEvent) => {
+      if (e.button !== 0 || !root.classList.contains("resize-cursor")) return;
+      const cell = (e.target as Element | null)?.closest?.("td, th") as HTMLElement | null;
+      const scale = cell && cell.offsetWidth ? cell.getBoundingClientRect().width / cell.offsetWidth : 1;
+      if (!cell || Math.abs(scale - 1) < 0.01) return;
+      const startX = e.clientX;
+      const remap = (ev: MouseEvent) => {
+        if (copies.has(ev)) return;
+        ev.stopImmediatePropagation();
+        const copy = new MouseEvent(ev.type, {
+          clientX: startX + (ev.clientX - startX) / scale,
+          clientY: ev.clientY,
+          screenX: ev.screenX,
+          screenY: ev.screenY,
+          button: ev.button,
+          buttons: ev.buttons,
+        });
+        copies.add(copy);
+        window.dispatchEvent(copy);
+        if (ev.type === "mouseup") stopColumn?.();
+      };
+      stopColumn?.();
+      window.addEventListener("mousemove", remap, true);
+      window.addEventListener("mouseup", remap, true);
+      stopColumn = () => {
+        window.removeEventListener("mousemove", remap, true);
+        window.removeEventListener("mouseup", remap, true);
+        stopColumn = null;
+      };
+    };
+    root.addEventListener("mousedown", onColumnDown, true);
     root.addEventListener("pointermove", onMove);
     root.addEventListener("pointerleave", onLeave);
     root.addEventListener("pointerdown", onDown, true);
@@ -175,6 +211,8 @@ export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; e
     const onScroll = () => hover && showMarker(hover.tr);
     window.addEventListener("scroll", onScroll, true);
     return () => {
+      root.removeEventListener("mousedown", onColumnDown, true);
+      stopColumn?.();
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerleave", onLeave);
       root.removeEventListener("pointerdown", onDown, true);
