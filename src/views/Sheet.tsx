@@ -456,6 +456,10 @@ export function SheetStage({
         // Chaque cellule trace son bord droit et son bas ; la première colonne et la première rangée de
         // chaque morceau tracent aussi le gauche et le haut.
         css += `\n${table} { border-collapse: separate; border-spacing: 0; }`;
+        // Les rangées déplacées dépassent du tableau : s'il pouvait défiler (overflow: hidden de
+        // BlockNote), placer le curseur dans l'une d'elles le ferait défiler à l'intérieur de son
+        // cadre, et tout le tableau remonterait, coupé en bas.
+        css += `\n.${scope} .bn-block-outer[data-id="${safeId(id)}"] :is(.tableWrapper, table) { overflow: visible; }`;
         css += `\n${table} :is(td, th) { border-top-width: 0; border-left-width: 0; }`;
         css += `\n${table} tr > :is(td, th):first-child { border-left-width: 1px; }`;
         css += `\n${table} tr:first-child > :is(td, th) { border-top-width: 1px; }`;
