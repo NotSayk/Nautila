@@ -7,7 +7,7 @@ import {
   useExtensionState,
 } from "@blocknote/react";
 import type { ExtendButtonProps } from "@blocknote/react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { NautilaEditor } from "./schema";
 import { rowHeightCss, setRowHeight } from "./tableRows";
@@ -28,6 +28,21 @@ function tables(blocks: Block[], out: Block[] = []): Block[] {
     if (b.children?.length) tables(b.children, out);
   }
   return out;
+}
+
+/**
+ * Les poignées et les « + » du tableau sont placés par BlockNote d'après la taille du tableau, relevée
+ * à chaque modification de l'éditeur : une transaction vide les replace quand une hauteur change.
+ */
+function refreshTableHandles(editor: NautilaEditor) {
+  const view = editor.prosemirrorView;
+  if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta("addToHistory", false));
+}
+
+/** Après un redimensionnement, l'éditeur a le clavier : Ctrl Z l'annule tout de suite. */
+function focusEditor(editor: NautilaEditor) {
+  const view = editor.prosemirrorView;
+  if (view && !view.isDestroyed && !view.hasFocus()) view.focus();
 }
 
 /** Distance (px à l'écran) en dessous de laquelle le pointeur « tient » le bord d'une ligne. */
@@ -99,6 +114,7 @@ export function dragRow(editor: NautilaEditor, edge: Edge, startY: number, onDon
     height = Math.max(1, Math.round(startHeight + (e.clientY - startY) / scale));
     live(rowHeightCss([{ id: edge.blockId, rowHeights: setRowHeight("", edge.index, height) }]));
     showMarker(edge.tr);
+    refreshTableHandles(editor);
   };
   const up = () => {
     window.removeEventListener("pointermove", move);
@@ -112,8 +128,10 @@ export function dragRow(editor: NautilaEditor, edge: Edge, startY: number, onDon
         editor.updateBlock(block, {
           props: { rowHeights: setRowHeight((block.props as Record<string, unknown>).rowHeights, edge.index, height) },
         } as never);
+      focusEditor(editor);
     }
     live("");
+    refreshTableHandles(editor);
     onDone?.(moved);
   };
   window.addEventListener("pointermove", move);
@@ -132,6 +150,8 @@ export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; e
     update();
     return editor.onChange(update);
   }, [editor]);
+  // Hauteurs appliquées : les « + » et les poignées suivent le nouveau bas du tableau.
+  useLayoutEffect(() => refreshTableHandles(editor), [css, editor]);
 
   useEffect(() => {
     const root = editor.prosemirrorView?.dom as HTMLElement | undefined;
@@ -166,6 +186,7 @@ export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; e
       editor.updateBlock(block, {
         props: { rowHeights: setRowHeight((block.props as Record<string, unknown>).rowHeights, edge.index, null) },
       } as never);
+      focusEditor(editor);
     };
     // Colonnes (redimensionnées par prosemirror-tables) : sur une feuille réduite ou zoomée, l'écart
     // du pointeur est ramené à la taille réelle, pour que le bord suive la souris. Pendant le glisser,
@@ -174,6 +195,7 @@ export function TableRowHeights({ editor, editable }: { editor: NautilaEditor; e
     let stopColumn: (() => void) | null = null;
     const onColumnDown = (e: MouseEvent) => {
       if (e.button !== 0 || !root.classList.contains("resize-cursor")) return;
+      window.addEventListener("mouseup", () => setTimeout(() => focusEditor(editor)), { once: true });
       const cell = (e.target as Element | null)?.closest?.("td, th") as HTMLElement | null;
       const scale = cell && cell.offsetWidth ? cell.getBoundingClientRect().width / cell.offsetWidth : 1;
       if (!cell || Math.abs(scale - 1) < 0.01) return;
@@ -234,6 +256,21 @@ export function TableExtendButton(props: ExtendButtonProps) {
   const editor = useBlockNoteEditor() as unknown as NautilaEditor;
   const tableHandles = useExtension(TableHandlesExtension);
   const block = useExtensionState(TableHandlesExtension, { selector: (state) => state?.block });
+  const wrapper = useRef<HTMLDivElement>(null);
+  // Tableau coupé entre deux feuilles : ses dernières rangées sont déplacées (transform) et BlockNote
+  // place le « + » sous le cadre du tableau, au milieu d'elles. Il descend sous la vraie dernière rangée.
+  useLayoutEffect(() => {
+    const button = wrapper.current?.firstElementChild as HTMLElement | null;
+    if (!button) return;
+    const outer =
+      block && editor.prosemirrorView?.dom.querySelector(`.bn-block-outer[data-id="${CSS.escape(block.id)}"]`);
+    const tbody = outer?.querySelector<HTMLElement>("table > tbody");
+    const last = tbody?.lastElementChild;
+    const scale = tbody && tbody.offsetHeight ? tbody.getBoundingClientRect().height / tbody.offsetHeight : 1;
+    const shift =
+      tbody && last ? (last.getBoundingClientRect().bottom - tbody.getBoundingClientRect().bottom) / (scale || 1) : 0;
+    button.style.translate = shift > 0.5 ? `0 ${Math.round(shift)}px` : "";
+  });
   if (props.orientation === "addOrRemoveColumns") return <ExtendButton {...props} />;
   if (!editor.isEditable) return null;
 
@@ -261,7 +298,7 @@ export function TableExtendButton(props: ExtendButtonProps) {
 
   return (
     // (display: contents : l'enveloppe ne sert qu'à recevoir le pointeur, sans changer la mise en page.)
-    <div className="contents" onPointerDown={onPointerDown}>
+    <div ref={wrapper} className="contents" onPointerDown={onPointerDown}>
       <Components.TableHandle.ExtendButton
         className="bn-extend-button bn-extend-button-add-remove-rows nt-row-extend"
         onClick={() => {}}

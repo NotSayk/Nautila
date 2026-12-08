@@ -53,6 +53,7 @@ import { TableExtendButton, TableRowHeights } from "./TableRowResize";
 import { emptyRows } from "./tableRows";
 import { currentSection, pageBreakShortcut, setTextSpacers, sheetSpacers, type TextSpacer } from "./pageFlow";
 import { askCitePicker, SyncChain } from "./extras";
+import { forgetHistory, separateHistory, undoRevive } from "./undoRevive";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
 import { lastTextBlock, splitPageBreaks } from "./parse";
@@ -321,7 +322,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         ...(lang === "fr" ? fr : en),
         multi_column: columnLocales[lang],
       },
-      extensions: [syntaxHighlighter, mathInput, pageBreakShortcut, sheetSpacers],
+      extensions: [syntaxHighlighter, mathInput, pageBreakShortcut, sheetSpacers, undoRevive],
       dropCursor: multiColumnDropCursor,
       uploadFile: async (file: File) => {
         try {
@@ -496,14 +497,17 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       const current = editorRef.current;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       current.replaceBlocks(current.document, blocks as any);
+      forgetHistory(current);
     } else if (html !== undefined) {
       pendingHtml.delete(pageId);
       const current = editorRef.current;
       current.replaceBlocks(current.document, knownLanguages(current.tryParseHTMLToBlocks(html)));
+      forgetHistory(current);
     } else if (markdown !== undefined) {
       pendingMarkdown.delete(pageId);
       const current = editorRef.current;
       current.replaceBlocks(current.document, markdownBlocks(current, markdown));
+      forgetHistory(current);
     } else if (saveOnMount) {
       dirty = true;
       void save();
@@ -528,6 +532,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       } catch {
         /* historique indisponible : la modification est faite quand même */
       }
+      separateHistory(current);
       for (const edit of todo) {
         if (edit.mode && edit.markdown !== undefined) {
           const blocks = markdownBlocks(current, edit.markdown);
@@ -542,6 +547,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
           markApplied(doc, edit.id);
         });
       }
+      separateHistory(current);
     };
     const takeEdits = (edits: PendingEdit[]) => {
       queued.push(...edits);
