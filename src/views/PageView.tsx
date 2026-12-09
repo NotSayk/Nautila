@@ -81,6 +81,7 @@ import { IconPicker } from "./IconPicker";
 import { createStyle, pageStyle, styleBands, styleCss, styleScope, updateStyle } from "../data/styles";
 import { cachedPrintSettings, loadPrintSettings, type BandContext, type PrintSettings } from "../export/printSettings";
 import { ROTATE_SHEET_EVENT, SheetStage, storeColumns, storedColumns } from "./Sheet";
+import { darkCss } from "../util/darkColors";
 import { docStyleBands, docStyleCss, isDefaultDocStyle, resolveDocStyle, useDocStyle } from "../editor/docStyle";
 import {
   leadingCovers,
@@ -575,6 +576,25 @@ export function PageView({ id }: { id: string }) {
         </div>
   );
 
+  // Feuilles de style de l'éditeur ; en thème sombre, les couleurs choisies pour le papier (texte noir…)
+  // sont adaptées pour rester lisibles, sauf sur un papier coloré qui garde ses vraies couleurs.
+  const editorCss = (() => {
+    const parts: string[] = [];
+    const coloredPaper = !!textStyle?.config.paper?.color;
+    if (textStyle) {
+      const scope = `.${styleScope(textStyle.id)}`;
+      const css = styleCss(textStyle.config, scope);
+      parts.push(css);
+      if (!coloredPaper) parts.push(darkCss(css, scope));
+    }
+    if (ownStyle) {
+      const css = docStyleCss(docStyle, "editor", ".nt-ds.nt-ds");
+      parts.push(css);
+      if (!coloredPaper) parts.push(darkCss(css, ".nt-ds.nt-ds"));
+    }
+    return parts.filter(Boolean).join("\n");
+  })();
+
   return (
     <>
       <TopBar
@@ -968,8 +988,7 @@ export function PageView({ id }: { id: string }) {
         </Popover>
       )}
 
-      {textStyle && <style>{styleCss(textStyle.config, `.${styleScope(textStyle.id)}`)}</style>}
-      {ownStyle && <style>{docStyleCss(docStyle, "editor", ".nt-ds.nt-ds")}</style>}
+      {editorCss && <style>{editorCss}</style>}
       <div
         className={`mx-auto pb-40 ${page.full_width || isDatabase || sheet ? "" : "max-w-[900px]"} ${sheet ? "sheet-mode" : ""} ${
           page.font === "sans" ? "" : `page-${page.font}`
