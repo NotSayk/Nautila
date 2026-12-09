@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import {
+  DOC_THEMES as SERVER_THEMES,
+  DOC_FONTS as SERVER_FONTS,
+  pageStyle,
+  styleProblems,
+} from "../../server/docstyle.mjs";
+import { DOC_FONTS } from "./docFonts";
+import {
+  applyDocStyleChange,
+  cleanDocStyle,
+  docContentWidth,
+  docStyleBands,
+  docStyleCss,
+  isDefaultDocStyle,
+  mergeDocStyle,
+  readDocStyle,
+  resolveDocStyle,
+  THEMES,
+} from "./docStyle";
+import { readSheetSettings, writeDocLayout } from "./sheetSettings";
+
+describe("style du document", () => {
+  it("ne garde que les valeurs reconnues", () => {
+    expect(
+      cleanDocStyle({
+        theme: "inconnu",
+        fonts: { body: "comic", headings: "tinos" },
+        fontSize: 200,
+        textColor: "red",
+        accentColor: "#2563EB",
+        headings: { h1: { size: 18, color: "#ff0000", font: "x" }, h9: { size: 3 } },
+        table: { borders: "horizontal", stripes: "oui" },
+        footer: { center: "{page}" },
+        autre: 1,
+      }),
+    ).toEqual({
+      fonts: { headings: "tinos" },
+      fontSize: 24,
+      accentColor: "#2563eb",
+      headings: { h1: { size: 18, color: "#ff0000" } },
+      table: { borders: "horizontal" },
+      footer: { left: "", center: "{page}", right: "" },
+    });
+    expect(cleanDocStyle(null)).toEqual({});
+  });
+
+  it("fusionne une modification partielle ; null rend la valeur du thème", () => {
+    const base = cleanDocStyle({ fonts: { body: "inter", code: "jetbrains-mono" }, fontSize: 11, align: "justify" });
+    const next = mergeDocStyle(base, {
+      fonts: { body: "lora" },
+      fontSize: null,
+      headings: { h2: { color: "#112233" } },
+    });
+    expect(next).toEqual({
+      fonts: { body: "lora", code: "jetbrains-mono" },
+      align: "justify",
+      headings: { h2: { color: "#112233" } },
+    });
+  });
+
+  it("applique le thème puis les valeurs propres du document", () => {
+    const style = resolveDocStyle({
+      theme: "rapport-sobre",
+      footer: { left: "", center: "page {page} / {pages}", right: "" },
+    });
+    expect(style.fonts?.body).toBe("tinos");
+    expect(style.align).toBe("justify");
+    expect(style.footer?.center).toBe("page {page} / {pages}");
+    expect(docStyleBands(style)?.footer.center).toBe("page {page} / {pages}");
+  });
+
+  it("ne change rien au rendu d'une page sans style (rétrocompatibilité)", () => {
+    for (const style of [{}, { theme: "nautila" as const }]) {
+      expect(isDefaultDocStyle(style)).toBe(true);
+      expect(docStyleCss(style, "editor", ".nt-ds")).toBe("");
+      expect(docStyleCss(style, "export", "html body")).toBe("");
+      expect(docStyleBands(style)).toBeNull();
+    }
+    expect(isDefaultDocStyle({ theme: "moderne" })).toBe(false);
+  });
+
+  it("produit les mêmes réglages pour l'éditeur et le PDF", () => {
+    const style = { theme: "rapport-sobre" as const, inlineCode: "plain" as const };
+    const editor = docStyleCss(style, "editor", ".nt-ds.nt-ds");
+    const pdf = docStyleCss(style, "export", "html body");
+    for (const css of [editor, pdf]) {
+      expect(css).toContain('"NT Tinos"');
+      expect(css).toContain("text-align: justify");
+      expect(css).toContain("background: none");
+    }
+    expect(pdf).toContain("!important");
+    expect(pdf).toContain("font-size: 12pt !important");
+    expect(editor).not.toContain("!important");
+  });
+
+  it("range thème, valeurs, marges et premier numéro au bon endroit du document", () => {
+    const doc = new Y.Doc();
+    applyDocStyleChange(doc, {
+      theme: "rapport-sobre",
+      style: {
+        footer: { center: "page {page}" },
+        margins: { top: 30, right: 20, bottom: 30, left: 20 },
+        firstPageNumber: 3,
+      },
+    });
+    expect(readDocStyle(doc)).toEqual({
+      theme: "rapport-sobre",
+      footer: { left: "", center: "page {page}", right: "" },
+    });
+    expect(readSheetSettings(doc).margins).toEqual({ top: 30, right: 20, bottom: 30, left: 20 });
+    expect(readSheetSettings(doc).firstNumber).toBe(3);
+    // Thème changé : les valeurs propres restent ; style null : tout est retiré.
+    applyDocStyleChange(doc, { theme: "moderne" });
+    expect(readDocStyle(doc).theme).toBe("moderne");
+    expect(readDocStyle(doc).footer?.center).toBe("page {page}");
+    applyDocStyleChange(doc, { theme: null, style: null });
+    expect(readDocStyle(doc)).toEqual({});
+  });
+
+  it("calcule la largeur du texte d'une feuille (images en pourcentage)", () => {
+    const doc = new Y.Doc();
+    writeDocLayout(doc, "a4");
+    expect(docContentWidth(doc)).toBe(Math.round(((210 - 32) * 96) / 25.4));
+    applyDocStyleChange(doc, { theme: "rapport-sobre" });
+    expect(docContentWidth(doc)).toBe(Math.round(((210 - 50) * 96) / 25.4));
+  });
+});
+
+describe("style du document côté serveur (MCP)", () => {
+  it("garde les mêmes thèmes et polices que l'application", () => {
+    for (const [key, theme] of Object.entries(THEMES)) {
+      const server = SERVER_THEMES[key as keyof typeof SERVER_THEMES];
+      expect(server.description).toBe(theme.description);
+      expect(cleanDocStyle(server.style)).toEqual(cleanDocStyle(theme.style));
+      expect(server.style).toEqual(theme.style);
+    }
+    expect(Object.keys(SERVER_THEMES)).toEqual(Object.keys(THEMES));
+    expect(Object.keys(SERVER_FONTS)).toEqual(Object.keys(DOC_FONTS));
+  });
+
+  it("signale les champs et valeurs refusés", () => {
+    expect(styleProblems({ footer: { center: "{page}" }, fonts: { body: "tinos" }, fontSize: 11 })).toEqual([]);
+    expect(styleProblems({ fonts: { body: "comic" }, colour: "#000000", textColor: "noir", fontSize: "12" })).toEqual([
+      'fonts.body : valeur inconnue "comic" (possibles : tinos, source-serif, garamond, lora, arimo, inter, source-sans, jetbrains-mono)',
+      "colour : champ inconnu",
+      "textColor : couleur #rrggbb attendue",
+      "fontSize : un nombre est attendu",
+    ]);
+    expect(styleProblems({ margins: { top: 10 } })).toEqual(["margins : top, right, bottom, left sont tous attendus"]);
+  });
+
+  it("donne le style effectif d'une page, modifications en attente comprises", () => {
+    const doc = new Y.Doc();
+    applyDocStyleChange(doc, { style: { fontSize: 13 } });
+    const read = pageStyle(doc, [
+      { id: "e", theme: "rapport-sobre", style: { footer: { center: "p. {page}" }, firstPageNumber: 0 } },
+    ]);
+    expect(read.theme).toBe("rapport-sobre");
+    expect(read.document).toEqual({ fontSize: 13, footer: { center: "p. {page}" } });
+    expect(read.effective.fontSize).toBe(13);
+    expect(read.effective.fonts.body).toBe("tinos");
+    expect(read.effective.footer).toEqual({ left: "", center: "p. {page}", right: "" });
+    expect(read.effective.firstPageNumber).toBe(0);
+    expect(read.pending).toBeTruthy();
+    expect(pageStyle(null).theme).toBe("nautila");
+  });
+});

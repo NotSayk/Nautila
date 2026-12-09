@@ -23,6 +23,7 @@ import { EmojiPicker } from "../views/EmojiPicker";
 import { DatabaseView } from "../views/database/DatabaseView";
 import { Bibliography, Cite, SyncedBlock } from "./extras";
 import { AudioNote, PdfBlock, Sketch } from "./media";
+import { CoverPage, Spacer } from "./layoutBlocks";
 import { Footnote, PageBreak, SectionBreak } from "./pageFlow";
 import { FontSizeStyle, FontStyle } from "./textStyles";
 
@@ -440,6 +441,8 @@ export const schema = withMultiColumn(
       syncedBlock: SyncedBlock(),
       pageBreak: PageBreak(),
       sectionBreak: SectionBreak(),
+      coverPage: CoverPage(),
+      spacer: Spacer(),
     },
     styleSpecs: {
       ...defaultStyleSpecs,

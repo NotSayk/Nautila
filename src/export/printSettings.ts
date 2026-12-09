@@ -214,12 +214,34 @@ export const cssString = (s: string) =>
     .replace(/\{/g, "\\7b ")
     .replace(/\}/g, "\\7d ")}"`;
 
-/** Valeur de la propriété `content` d'une zone de marge ; null si la zone est vide. */
-export function bandContent(template: string, ctx: BandContext): string | null {
+/**
+ * Valeur de la propriété `content` d'une zone de marge ; null si la zone est vide. `lastPage` :
+ * numéro de la dernière page quand il est connu (pages de garde non comptées, premier numéro choisi),
+ * écrit tel quel à la place de {pages}.
+ */
+export function bandContent(template: string, ctx: BandContext, lastPage?: number): string | null {
   const parts = bandParts(template.trim(), ctx);
   if (parts.length === 0) return null;
-  return parts.map((p) => ("text" in p ? cssString(p.text) : `counter(${p.counter})`)).join(" ");
+  return parts
+    .map((p) =>
+      "text" in p
+        ? cssString(p.text)
+        : p.counter === "pages" && lastPage !== undefined
+          ? cssString(String(lastPage))
+          : `counter(${p.counter})`,
+    )
+    .join(" ");
 }
+
+/** Mise en page propre au document (style du document, pages de garde). */
+export type PrintExtras = {
+  /** Pages de garde au début du document : ni en-tête, ni pied, ni numéro, non comptées. */
+  coverPages?: number;
+  /** En-tête et pied aussi sur les pages de garde. */
+  bandsOnCover?: boolean;
+  /** Numéro de la dernière page, s'il est connu (sinon le nombre de pages). */
+  lastPage?: number;
+};
 
 const BOXES = [
   ["header", "left", "top-left"],
@@ -243,10 +265,11 @@ export function printCss(
   firstNumber = 1,
   /** Typographie de l'en-tête et du pied venue du style de la page (voir bandCss), déjà vérifiée. */
   bandStyle = "",
+  extras: PrintExtras = {},
 ): string {
   const m = s.margins;
   const boxes = BOXES.map(([band, side, box]) => {
-    const content = bandContent(s[band][side], ctx);
+    const content = bandContent(s[band][side], ctx, extras.lastPage);
     if (!content) return `  @${box} { content: ""; }`;
     const align = side === "left" ? "left" : side === "right" ? "right" : "center";
     const pad = band === "header" ? "bottom" : "top";
@@ -260,12 +283,23 @@ export function printCss(
   rules.push("@page nt-land { size: A4 landscape; }", "@page nt-port { size: A4 portrait; }");
   if (!s.bandsOnFirstPage)
     rules.push(`@page :first { ${BOXES.map(([, , box]) => `@${box} { content: ""; }`).join(" ")} }`);
+  // Pages de garde : page nommée sans en-tête ni pied, de la hauteur de la zone de texte (contenu
+  // centré). Elles ne comptent pas : la première page numérotée porte le premier numéro choisi.
+  const covers = Math.max(0, Math.floor(extras.coverPages ?? 0));
+  const [pw, ph] = PAPER_FORMATS[s.format] ?? PAPER_FORMATS.A4;
+  const height = (s.orientation === "landscape" ? pw : ph) - m.top - m.bottom - 2;
+  rules.push(`@media print { .nt-cover { height: ${Math.max(20, height)}mm !important; } }`);
+  if (!extras.bandsOnCover)
+    rules.push(`@page nt-cover { ${BOXES.map(([, , box]) => `@${box} { content: ""; }`).join(" ")} }`);
   // Premier numéro de page choisi (page de garde numérotée 0, chapitre qui commence plus loin…).
-  if (firstNumber !== 1 && Number.isInteger(firstNumber) && firstNumber >= 0)
-    rules.push(`@page :first { counter-increment: page ${firstNumber}; }`);
+  const start = firstNumber - covers;
+  if (Number.isInteger(firstNumber) && firstNumber >= 0 && start !== 1)
+    rules.push(`@page :first { counter-increment: page ${start}; }`);
   const print: string[] = [];
   if (s.fontSize) print.push(`html body .page, html body .page.small { font-size: ${s.fontSize}pt; }`);
   if (!s.showTitle) print.push(".page h1.title { display: none; }");
+  // Le document commence par sa page de garde : le titre de la page n'y ajoute pas une feuille.
+  if (covers) print.push(".page > header { display: none; }");
   if (!s.showIcon) print.push(".page-icon { display: none; }");
   if (!s.showCover) print.push(".cover { display: none; } .has-cover .page-icon { margin-top: 0; }");
   if (!s.showTags) print.push(".tags { display: none; }");

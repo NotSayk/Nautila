@@ -41,6 +41,8 @@ export type FlowBlock = {
   keepWithNext?: boolean;
   /** Commence une nouvelle feuille (Titre 1 avec « nouvelle page avant chaque Titre 1 »). */
   breakBefore?: boolean;
+  /** La suite part sur une nouvelle feuille (page de garde). */
+  breakAfter?: boolean;
   /** Débuts de ligne (ou de rangée) où le bloc peut être coupé, croissants, relatifs au haut du bloc. */
   lines?: number[];
   /** Coupé en décalant ses rangées (tableau) : la suite du flux n'est pas poussée. */
@@ -95,6 +97,7 @@ type Unit = {
   kind?: FlowBlock["kind"];
   keepWithNext?: boolean;
   breakBefore?: boolean;
+  breakAfter?: boolean;
   lines?: number[];
   splitByTransform?: boolean;
   footnotes: FlowFootnote[];
@@ -109,7 +112,15 @@ function units(blocks: FlowBlock[]): Unit[] {
   for (const b of blocks) {
     const last = out[out.length - 1];
     // 1 px de tolérance : arrondis et marges fusionnées. Les sauts (hauteur nulle) restent à part.
-    if (last && !b.kind && !last.kind && b.section === last.section && b.top < last.top + last.height - 1) {
+    if (
+      last &&
+      !b.kind &&
+      !last.kind &&
+      !b.breakBefore &&
+      !last.breakAfter &&
+      b.section === last.section &&
+      b.top < last.top + last.height - 1
+    ) {
       last.members.push(b);
       last.height = Math.max(last.height, b.top + b.height - last.top);
       last.lines = undefined;
@@ -124,6 +135,7 @@ function units(blocks: FlowBlock[]): Unit[] {
         kind: b.kind,
         keepWithNext: b.keepWithNext,
         breakBefore: b.breakBefore,
+        breakAfter: b.breakAfter,
         lines: b.lines?.filter((l) => l > 0.5 && l < b.height - 0.5),
         splitByTransform: b.splitByTransform,
         footnotes: [...(b.footnotes ?? [])],
@@ -267,6 +279,7 @@ export function paginate(blocks: FlowBlock[], specs: PageSpec[]): Pagination {
     used = true;
     atTop = false;
     prevBottom = u.top + u.height;
+    if (u.breakAfter) forceBreak = true;
     let from = 0;
     for (;;) {
       const rest = u.height - from;

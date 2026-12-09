@@ -27,6 +27,8 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   SeparatorHorizontal,
+  BookOpenText,
+  MoveVertical,
   Superscript,
   Images,
   ListTree,
@@ -56,10 +58,11 @@ import { askCitePicker, SyncChain } from "./extras";
 import { forgetHistory, separateHistory, undoRevive } from "./undoRevive";
 import { shrinkImage } from "./image";
 import { mathInput } from "./mathInput";
-import { lastTextBlock, splitPageBreaks } from "./parse";
+import { lastTextBlock } from "./parse";
+import { knownLanguages, markdownBlocks } from "./markdownBlocks";
+import { applyDocStyleChange } from "./docStyle";
 import { resolveFileUrl, saveFile, watchSharedFiles } from "../data/files";
 import { createPage, getPageDoc, savePageContent } from "../data/pages";
-import { PAGE_LINK } from "../data/importer";
 import { pendingBlocks, pendingHtml, pendingMarkdown } from "../data/templates";
 import {
   editsToApply,
@@ -77,36 +80,7 @@ import { REMOTE_DOC_EVENT } from "../sync/engine";
 import { knownRole, startShareSession, type ShareRole } from "../sync/share";
 import { fromBase64, toBase64 } from "../util/base64";
 import { notify } from "../views/dialogs";
-import { languageId, schema, type NautilaBlock, type NautilaEditor } from "./schema";
-
-/**
- * Met un contenu importé aux normes de l'éditeur : les langages de code inconnus deviennent
- * du texte brut (le colorateur refuse les autres), et les liens vers une page importée
- * deviennent des mentions de page.
- */
-function knownLanguages<T extends { type: string; props?: any; content?: any; children?: T[] }>(blocks: T[]): T[] {
-  return blocks.map((b) => ({
-    ...b,
-    props: b.type === "codeBlock" ? { ...b.props, language: languageId(b.props?.language ?? "") } : b.props,
-    content: Array.isArray(b.content)
-      ? b.content.map((item: any) =>
-          item?.type === "link" && typeof item.href === "string" && item.href.startsWith(PAGE_LINK)
-            ? { type: "pageLink", props: { pageId: item.href.slice(PAGE_LINK.length) } }
-            : item,
-        )
-      : b.content,
-    children: b.children ? knownLanguages(b.children) : b.children,
-  }));
-}
-
-/** Blocs d'un texte Markdown ; les repères de saut de page deviennent de vrais sauts de page (feuilles A4). */
-function markdownBlocks(editor: NautilaEditor, markdown: string) {
-  const parsed = splitPageBreaks(markdown).flatMap((part, i) => [
-    ...(i > 0 ? [{ type: "pageBreak" }] : []),
-    ...editor.tryParseMarkdownToBlocks(part),
-  ]);
-  return knownLanguages(parsed as never) as never;
-}
+import { schema, type NautilaBlock, type NautilaEditor } from "./schema";
 
 /** Origine des modifications reçues d'un autre exemplaire du même contenu. */
 const LOCAL_ECHO = "local-echo";
@@ -506,7 +480,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     } else if (markdown !== undefined) {
       pendingMarkdown.delete(pageId);
       const current = editorRef.current;
-      current.replaceBlocks(current.document, markdownBlocks(current, markdown));
+      current.replaceBlocks(current.document, markdownBlocks(current, markdown, doc));
       forgetHistory(current);
     } else if (saveOnMount) {
       dirty = true;
@@ -534,8 +508,11 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       }
       separateHistory(current);
       for (const edit of todo) {
+        // Style d'abord : les largeurs d'image en pourcentage suivent les nouvelles marges.
+        if (edit.theme !== undefined || edit.style !== undefined)
+          applyDocStyleChange(doc, { theme: edit.theme, style: edit.style });
         if (edit.mode && edit.markdown !== undefined) {
-          const blocks = markdownBlocks(current, edit.markdown);
+          const blocks = markdownBlocks(current, edit.markdown, doc);
           const all = current.document;
           const last = all[all.length - 1];
           const blank = all.length === 1 && last.type === "paragraph" && !(last.content as unknown[])?.length;
@@ -655,6 +632,26 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         const empty = next?.type === "paragraph" && Array.isArray(next.content) && next.content.length === 0;
         const target = empty ? next : editor.insertBlocks([{ type: "paragraph" }], inserted, "after")[0];
         editor.setTextCursorPosition(target, "start");
+      },
+    },
+    {
+      title: t("coverPage"),
+      subtext: t("coverPageSub"),
+      aliases: ["garde", "couverture", "cover", "titre", "title page"],
+      group: t("groupLayout"),
+      icon: <BookOpenText size={18} />,
+      onItemClick: () => {
+        insertOrUpdateBlockForSlashMenu(editor, { type: "coverPage" } as never);
+      },
+    },
+    {
+      title: t("spacer"),
+      subtext: t("spacerSub"),
+      aliases: ["espace", "blanc", "space", "spacer", "vspace"],
+      group: t("groupLayout"),
+      icon: <MoveVertical size={18} />,
+      onItemClick: () => {
+        insertOrUpdateBlockForSlashMenu(editor, { type: "spacer" } as never);
       },
     },
     ...(

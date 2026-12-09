@@ -284,6 +284,7 @@ export function collectNeeds(blocks: ExportBlock[], sources: ExportSources = emp
   walk(blocks, sources, (b) => {
     const url = b.props?.url;
     if (FILE_TYPES.has(b.type) && typeof url === "string" && url) needs.files.add(url);
+    if (b.type === "coverPage" && typeof b.props?.logo === "string" && b.props.logo) needs.files.add(b.props.logo);
     if (b.type === "syncedBlock" && b.props?.sourceId) needs.synced.add(String(b.props.sourceId));
     if (b.type === "databaseEmbed" && b.props?.pageId) needs.databases.add(String(b.props.pageId));
     if (b.type === "codeBlock") {
@@ -426,6 +427,19 @@ function renderImage(b: ExportBlock, ctx: Ctx): string {
   const float = b.props?.float === "left" || b.props?.float === "right" ? ` float-${b.props.float}` : "";
   const id = caption(b) ? ` id="${anchorId(b.id)}"` : "";
   return `<figure${id} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
+}
+
+/** Page de garde : seule sur sa page, contenu centré, sans en-tête ni pied (voir printCss). */
+function renderCoverPage(b: ExportBlock, ctx: Ctx): string {
+  const p = (b.props ?? {}) as Record<string, unknown>;
+  const field = (name: string) => {
+    const v = typeof p[name] === "string" ? (p[name] as string).trim() : "";
+    return v ? `<div class="nt-cover-${name}">${escapeHtml(v).replace(/\n/g, "<br>")}</div>` : "";
+  };
+  const logoUrl = typeof p.logo === "string" ? p.logo : "";
+  const file = logoUrl ? ctx.sources.files.get(logoUrl) : undefined;
+  const logo = file ? dataUrl(file) : /^(https?:|data:image\/)/i.test(logoUrl) ? logoUrl : "";
+  return `<section class="nt-cover">${logo ? `<img class="nt-cover-logo" src="${escapeHtml(logo)}" alt="">` : ""}${field("institution")}${field("note")}<div class="nt-cover-main">${field("title")}${field("subtitle")}</div>${field("authors")}${field("date")}</section>`;
 }
 
 /** Audio ou vidéo : le lecteur à l'écran, le nom du fichier à l'impression. */
@@ -668,6 +682,12 @@ function renderBlock(b: ExportBlock, ctx: Ctx): string {
       return "<hr>";
     case "pageBreak":
       return `<div class="page-break"></div>`;
+    case "coverPage":
+      return renderCoverPage(b, ctx);
+    case "spacer": {
+      const h = Number(b.props?.height);
+      return `<div class="nt-space" style="height:${Number.isFinite(h) && h > 0 ? Math.min(250, h) : 10}mm"></div>`;
+    }
     case "sectionBreak":
       // (les sections sont découpées au premier niveau, voir renderBlocksHtml)
       return "";
@@ -973,6 +993,16 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .tag-red { background: #ffe2dd; color: #5d1715; }
 .print-only { display: none; }
 .page-break { height: 0; }
+.nt-cover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1em;
+  min-height: 70vh; text-align: center; }
+.nt-cover-main { margin: 1.5em 0; }
+.nt-cover-logo { display: block; max-width: 60%; max-height: 30mm; object-fit: contain; }
+.nt-cover-institution { font-size: 1.15em; }
+.nt-cover-note { font-style: italic; }
+.nt-cover-title { font-size: 2.2em; font-weight: 700; line-height: 1.2; }
+.nt-cover-subtitle { margin-top: 0.5em; font-size: 1.35em; line-height: 1.3; }
+.nt-cover-authors { font-size: 1.1em; }
+.nt-space { height: 10mm; }
 .nt-cols { column-count: 2; column-gap: 8mm; }
 .nt-cols > * { break-inside: avoid-column; }
 .fn-ref { font-size: 0.72em; line-height: 0; vertical-align: super; }
@@ -1005,6 +1035,7 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
   .media audio, .media video { display: none; }
   .print-only { display: block; }
   .page-break { break-after: page; page-break-after: always; }
+  .nt-cover { page: nt-cover; break-before: page; break-after: page; min-height: 0; height: 250mm; }
   .nt-land { page: nt-land; }
   .nt-port { page: nt-port; }
 }

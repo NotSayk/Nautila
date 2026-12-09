@@ -118,7 +118,18 @@ Tes notes restent sur ton appareil : pas de compte, pas de télémétrie.
 - Onglets : plusieurs pages ouvertes côte à côte, rouvertes au lancement.
 - Lien public en lecture seule, consultable sans compte.
 - Connecteur MCP : Claude ou Codex lisent les notes, créent flashcards, quiz et fiches, et modifient les
-  pages existantes, documents en feuilles A4 compris.
+  pages existantes, documents en feuilles A4 compris, jusqu'à leur mise en forme ; ils peuvent voir le
+  PDF obtenu (outil `render_page`).
+- Mise en forme du document (menu « … » de la page, « Mise en forme du document ») : thème (Nautila,
+  Rapport sobre, Moderne), polices intégrées au PDF (Tinos, Source Serif, EB Garamond, Lora, Arimo,
+  Inter, Source Sans, JetBrains Mono), taille, interligne, texte justifié, couleurs du texte, de l'accent
+  et de chaque niveau de titre, style du code (dont « police à chasse fixe seule, sans fond ») et des
+  tableaux (filets, première ligne, lignes zébrées), en-tête et pied de page propres au document. Le style
+  est gardé dans le document (synchronisé, partagé, dans l'historique) ; une page qui n'en a pas garde
+  exactement son rendu. Les feuilles à l'écran et le PDF sont tirés des mêmes réglages.
+- Page de garde centrée, sans numéro (titre, sous-titre, auteurs, établissement, date, logo) et espace
+  vertical réglable : menu `/` (« Page de garde », « Espace vertical »). Les pages de garde du début ne sont
+  pas comptées : la page suivante porte le premier numéro choisi, et `{pages}` le nombre de pages numérotées.
 - Interface en français et en anglais, thème clair et sombre.
 
 ## Pas encore fait
@@ -199,6 +210,8 @@ Chaque étudiant crée son compte depuis l'icône nuage de la barre latérale. R
 | `CSP_CONNECT_SRC` | Origines supplémentaires auxquelles l'application web servie peut se connecter | son propre serveur |
 | `MAX_OPEN_SHARES_MB` | Mémoire des pages partagées qu'un compte peut faire ouvrir | 256 |
 | `SCRYPT_CONCURRENCY` | Calculs de mot de passe simultanés | 4 |
+| `CHROMIUM_PATH` | Chromium utilisé par l'outil MCP `render_page` (l'image Docker l'installe) | celui de Playwright |
+| `RENDER_CONCURRENCY` | Rendus `render_page` simultanés (les autres attendent) | 2 |
 
 Sécurité :
 
@@ -237,10 +250,12 @@ Les deux passent par le serveur de synchronisation, donc demandent un compte.
   du jeton de synchronisation et se révoque depuis la même boîte.
 
 Outils exposés : `search_notes`, `list_pages`, `read_page`, `create_flashcards`, `create_quiz`,
-`create_page`, `update_page`, `list_tasks`, `list_files`, `get_file`.
+`create_page`, `update_page`, `render_page`, `list_tasks`, `list_files`, `get_file`.
 
 - `read_page` rend la page en Markdown (titres, listes, tableaux, gras, liens). Pour un document en
   feuilles A4, il donne aussi le format, les marges et les sauts de page (`<!-- saut de page -->`).
+  Il renvoie aussi le style du document (`style.document` : ce que la page règle, `style.effective` :
+  le résultat avec le thème), la liste des thèmes et des polices, et la syntaxe des extensions Markdown.
 - `create_page` et `update_page` acceptent `layout` : `a4`, `a4-landscape` (et `free` pour
   `update_page`).
 - `update_page` remplace le contenu d'une page (`mode: "replace"`) ou y ajoute du texte (`"append"`),
@@ -248,6 +263,38 @@ Outils exposés : `search_notes`, `list_pages`, `read_page`, `create_flashcards`
   attend la prochaine ouverture de la page dans l'application (elle s'applique tout de suite si la page
   est ouverte), et la version d'avant reste dans l'historique de la page. Refusée sur une page
   verrouillée, une base de données, ou une page partagée en lecture seule.
+- `create_page` et `update_page` acceptent `theme` (`nautila`, `rapport-sobre`, `moderne`) et `style`,
+  une modification partielle fusionnée avec le style actuel (`null` rend la valeur du thème) :
+  `fonts` (`body`, `headings`, `code`), `fontSize`, `lineHeight`, `paragraphSpacing`, `textColor`,
+  `accentColor`, `headings` (`h1`…`h4` : `color`, `size`, `bold`, `italic`, `uppercase`, `align`),
+  `align` (`left`, `justify`), `inlineCode`, `codeBlock`, `codeHighlight`, `table` (`borders`, `header`,
+  `stripes`, `borderColor`), `header` et `footer` (`left`, `center`, `right`, avec `{page}`, `{pages}`,
+  `{titre}`, `{date}`, `{chemin}`), `bandsOnCover`, `bandSize`, `bandColor`, `margins` (mm),
+  `firstPageNumber`. Un champ inconnu ou une valeur invalide est refusé avec un message précis.
+- Extensions Markdown de mise en page, en commentaires HTML (ignorés par les autres outils) :
+
+  | Syntaxe | Effet |
+  |---|---|
+  | `<!-- page de garde` ⏎ `titre: …` ⏎ `sous-titre: …` ⏎ `auteurs: …` ⏎ `établissement: …` ⏎ `date: …` ⏎ `logo: https://…` ⏎ `-->` | Page de garde centrée, sans numéro (clés aussi en anglais) |
+  | `<!-- sommaire -->` (ou `[sommaire]`, `[toc]`) | Sommaire, numéros de page compris à l'impression |
+  | `<!-- table des figures -->` | Liste des images légendées |
+  | `<!-- saut de page -->` (ou `\newpage`) | Nouvelle feuille |
+  | `<!-- align: centre -->` (bloc suivant) ou `<!-- align: droite -->` … `<!-- /align -->` | Alignement : gauche, centre, droite, justifié |
+  | `<!-- espace: 2cm -->` | Espace vertical (mm, cm, pt, px) |
+  | `<!-- image: largeur 60%, centre -->` puis `![Légende](url)` | Largeur, alignement et légende de l'image |
+  | `<!-- nouvelle section : paysage, 2 colonnes -->` | Section avec sa propre orientation et ses colonnes |
+
+- `render_page` renvoie la page telle qu'elle s'imprime, modifications en attente comprises : le PDF
+  (`format: "pdf"`), ou une image PNG par page (`format: "png"`, `pages: "1-3"`, `scale`). Le serveur
+  ouvre `render.html` (application construite, `STATIC_DIR`) dans Chromium sans écran : même code et
+  mêmes polices que l'export PDF de l'application, en deux passages pour les numéros du sommaire. La page
+  rendue ne charge rien hors de l'application et des fichiers du compte (les images d'autres sites
+  n'apparaissent pas), et le document imprimé est rendu sans JavaScript. Sans Chromium (installer
+  `playwright-core`, présent dans les dépendances facultatives, et donner `CHROMIUM_PATH`), l'outil
+  répond « Rendu indisponible ».
+
+  Exemple d'agent : `update_page` avec `theme: "rapport-sobre"`, `style: {"footer": {"center": "page {page} / {pages}"}}`
+  et un Markdown commençant par une page de garde puis `<!-- sommaire -->`, puis `render_page`.
 
 ## Raccourcis
 

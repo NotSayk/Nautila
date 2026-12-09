@@ -30,6 +30,8 @@ export default defineConfig({
   // Le paquet SQLite charge son .wasm par URL relative : ne pas le pré-bundler.
   optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
   worker: { format: "es" },
+  // render.html : rendu imprimé des pages pour l'outil render_page du serveur (src/render/render.ts).
+  build: { rollupOptions: { input: { main: "index.html", render: "render.html" } } },
   clearScreen: false,
   server: { port: 5173, strictPort: true, watch: { ignored: ["**/.claude/**", "**/src-tauri/**"] } },
   test: { environment: "node", exclude: ["**/node_modules/**", "**/dist/**", ".claude/**", "src-tauri/**"] },

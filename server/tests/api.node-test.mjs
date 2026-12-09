@@ -444,6 +444,147 @@ describe("serveur", () => {
     assert.equal((await mcp("update_page", { page_id: "p3", markdown: "x" })).isError, true);
   });
 
+  it("règle la mise en forme d'un document par le connecteur MCP", async () => {
+    const token = await account("leonie");
+    const { json } = await call(base, "/api/token", { token });
+    const mcp = (name, args) =>
+      call(base, "/mcp", {
+        token: json.token,
+        body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      }).then((res) => res.json.result);
+    const tool = async (name, args) => {
+      const result = await mcp(name, args);
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      return JSON.parse(result.content[0].text);
+    };
+    const record = async (id) => {
+      const { json: pulled } = await call(base, "/api/sync", { token, body: { since: 0 } });
+      return pulled.changes.find((c) => c.tbl === "pages" && c.id === id).data;
+    };
+    const pending = (data) => JSON.parse(data.import_md.slice("<!--nautila-edits-->".length));
+
+    // Les outils décrivent thèmes, champs du style et extensions Markdown.
+    const { json: list } = await call(base, "/mcp", {
+      token: json.token,
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    });
+    const update = list.result.tools.find((t) => t.name === "update_page");
+    assert.deepEqual(update.inputSchema.properties.theme.enum, ["nautila", "rapport-sobre", "moderne"]);
+    assert.ok(update.inputSchema.properties.style.properties.footer);
+    assert.match(update.description, /page de garde/);
+    assert.match(update.description, /\{pages\}/);
+    assert.ok(list.result.tools.some((t) => t.name === "render_page"));
+
+    // Création avec un thème : appliqué avec le contenu, à la première ouverture.
+    const { id } = await tool("create_page", {
+      title: "Rapport",
+      markdown: "# Intro",
+      layout: "a4",
+      theme: "rapport-sobre",
+    });
+    let data = await record(id);
+    assert.equal(pending(data).base, "# Intro");
+    assert.deepEqual(
+      pending(data).edits.map((e) => e.theme),
+      ["rapport-sobre"],
+    );
+    let read = await tool("read_page", { page_id: id });
+    assert.equal(read.text, "# Intro");
+    assert.equal(read.style.theme, "rapport-sobre");
+    assert.equal(read.style.effective.fonts.body, "tinos");
+    assert.ok(read.style.pending);
+    assert.deepEqual(
+      read.themes.map((t) => t.id),
+      ["nautila", "rapport-sobre", "moderne"],
+    );
+    assert.ok(read.fonts.garamond);
+    assert.ok(read.markdown_extensions.some((e) => e.syntax.includes("<!-- page de garde")));
+
+    // Style partiel : fusionné, vérifié champ par champ.
+    await tool("update_page", { page_id: id, style: { footer: { center: "page {page} / {pages}" } } });
+    read = await tool("read_page", { page_id: id });
+    assert.deepEqual(read.style.document, { footer: { center: "page {page} / {pages}" } });
+    assert.equal(read.style.effective.footer.center, "page {page} / {pages}");
+    assert.equal(read.style.effective.align, "justify");
+    const bad = await mcp("update_page", { page_id: id, style: { fonts: { body: "comic" }, couleur: "#000000" } });
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /fonts\.body : valeur inconnue "comic"/);
+    assert.match(bad.content[0].text, /couleur : champ inconnu/);
+    assert.equal((await mcp("update_page", { page_id: id, theme: "fluo" })).isError, true);
+    assert.match((await mcp("update_page", { page_id: id })).content[0].text, /theme ou style/);
+
+    // Page déjà ouverte : le style attend dans les modifications, avec son identifiant.
+    const doc = new Y.Doc();
+    const el = (name, attrs = {}, children = []) => {
+      const node = new Y.XmlElement(name);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      node.insert(0, children);
+      return node;
+    };
+    const txt = (s) => {
+      const t = new Y.XmlText();
+      t.insert(0, s);
+      return t;
+    };
+    const block = (content) => el("blockContainer", {}, [content]);
+    doc
+      .getXmlFragment("doc")
+      .insert(0, [
+        el("blockGroup", {}, [
+          block(el("coverPage", { title: "Rapport de stage", authors: "Alice\nBob", date: "Juin 2026", logo: "" })),
+          block(el("toc")),
+          block(el("paragraph", { textAlignment: "center" }, [txt("Centré")])),
+          block(el("spacer", { height: 20 })),
+          block(
+            el("image", {
+              url: "nautila-file:abcdefabcdefabcdef12",
+              caption: "Figure",
+              previewWidth: 300,
+              textAlignment: "center",
+            }),
+          ),
+          block(el("paragraph", { textAlignment: "left" }, [txt("Fin")])),
+        ]),
+      ]);
+    doc.getMap("docstyle").set("fontSize", 11);
+    const ydoc = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    const page = { id: "styled", title: "Doc", kind: "note", layout: "a4", ydoc, body: "", updated_at: 1 };
+    await call(base, "/api/sync", {
+      token,
+      body: { since: 0, changes: [{ tbl: "pages", id: "styled", at: 1, data: page }] },
+    });
+    read = await tool("read_page", { page_id: "styled" });
+    assert.equal(
+      read.text,
+      [
+        "<!-- page de garde\ntitre: Rapport de stage\nauteur: Alice\nauteur: Bob\ndate: Juin 2026\n-->",
+        "<!-- sommaire -->",
+        "<!-- align: centre -->\nCentré",
+        "<!-- espace: 20mm -->",
+        "<!-- image: largeur 300px, centre -->\n![Figure](nautila-file:abcdefabcdefabcdef12)",
+        "Fin",
+      ].join("\n\n"),
+    );
+    assert.deepEqual(read.style.document, { fontSize: 11 });
+    assert.equal(read.style.pending, undefined);
+    await tool("update_page", { page_id: "styled", theme: "moderne", style: { firstPageNumber: 0 } });
+    data = await record("styled");
+    const [edit] = pending(data).edits;
+    assert.equal(edit.theme, "moderne");
+    assert.deepEqual(edit.style, { firstPageNumber: 0 });
+    assert.equal(edit.mode, undefined);
+    read = await tool("read_page", { page_id: "styled" });
+    assert.equal(read.style.theme, "moderne");
+    assert.equal(read.style.effective.fontSize, 11);
+    assert.equal(read.style.effective.firstPageNumber, 0);
+
+    // Rendu impossible sans l'application de rendu : un message clair, pas une erreur interne.
+    const render = await mcp("render_page", { page_id: "styled" });
+    assert.equal(render.isError, true);
+    assert.match(render.content[0].text, /Rendu indisponible/);
+    assert.equal((await mcp("render_page", { page_id: "styled", format: "gif" })).isError, true);
+  });
+
   it("refuse de modifier par le MCP une page partagée en lecture seule", async () => {
     const owner = await account("isidore");
     const guest = await account("jeanne");

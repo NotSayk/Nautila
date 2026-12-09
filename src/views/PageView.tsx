@@ -5,6 +5,7 @@ import {
   CodeXml,
   History,
   Printer,
+  Palette,
   Copy,
   CornerUpRight,
   Download,
@@ -77,25 +78,20 @@ import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle,
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
 import { IconPicker } from "./IconPicker";
-import {
-  createStyle,
-  EXPORT_SELECTORS,
-  pageStyle,
-  bandCss,
-  styleBands,
-  styleCss,
-  styleScope,
-  updateStyle,
-} from "../data/styles";
-import {
-  cachedPrintSettings,
-  loadPrintSettings,
-  printCss,
-  type BandContext,
-  type PrintSettings,
-} from "../export/printSettings";
+import { createStyle, pageStyle, styleBands, styleCss, styleScope, updateStyle } from "../data/styles";
+import { cachedPrintSettings, loadPrintSettings, type BandContext, type PrintSettings } from "../export/printSettings";
 import { ROTATE_SHEET_EVENT, SheetStage, storeColumns, storedColumns } from "./Sheet";
+import { docStyleBands, docStyleCss, isDefaultDocStyle, resolveDocStyle, useDocStyle } from "../editor/docStyle";
+import {
+  leadingCovers,
+  pageExportCss,
+  pagePrintSettings,
+  sheetFontSize,
+  sheetMargins,
+  type PageLook,
+} from "../export/document";
 import { PrintDialog } from "./PrintDialog";
+import { DocStyleDialog } from "./DocStyleDialog";
 import { moveToTrash } from "./actions";
 import { HistoryDialog } from "./HistoryDialog";
 import { ShareDialog } from "./ShareDialog";
@@ -189,6 +185,7 @@ export function PageView({ id }: { id: string }) {
   const [columns, setColumns] = useState(storedColumns);
   const [printSettings, setPrintSettings] = useState(cachedPrintSettings);
   const [printOpen, setPrintOpen] = useState(false);
+  const [docStyleOpen, setDocStyleOpen] = useState(false);
   // Ctrl+P (⌘P) ouvre la fenêtre d'impression de Nautila au lieu de celle du navigateur, qui
   // imprimerait l'interface de l'application.
   useEffect(() => {
@@ -215,6 +212,8 @@ export function PageView({ id }: { id: string }) {
   const stopDrawing = useCallback(() => setDrawing(false), []);
   /** Réglages de la page en feuilles A4 (titre affiché, marges, page de garde, numérotation). */
   const sheetSettings = useSheetSettings(ydoc);
+  /** Style du document (thème, polices, en-tête…), gardé dans son document. */
+  const docStyle = useDocStyle(ydoc);
   const setSheetSpacers = useCallback((spacers: TextSpacer[]) => editor.current?.setSheetSpacers(spacers), []);
   const [numberPicker, setNumberPicker] = useState<DOMRect | null>(null);
   useEffect(() => setDrawing(false), [id]);
@@ -238,6 +237,8 @@ export function PageView({ id }: { id: string }) {
   const editor = useRef<PageEditorHandle>(null);
   /** Numéro de feuille de chaque titre, tel qu'affiché (feuilles A4). */
   const headingPages = useRef<Record<string, number>>({});
+  /** Feuilles affichées et pages de garde du début (numérotation du PDF). */
+  const sheetInfo = useRef<{ count: number; covers: number } | null>(null);
   const isDatabase = page?.kind === "database";
   const parent = pages.find((p) => p.id === page?.parent_id);
 
@@ -320,6 +321,13 @@ export function PageView({ id }: { id: string }) {
   const sheet = layout;
   const tags = pageTags(page);
   const textStyle = pageStyle(page.style_id, styles);
+  const look: PageLook = {
+    textStyle: textStyle?.config ?? null,
+    docStyle,
+    sheet: sheet ? sheetSettings : null,
+    layout: sheet,
+  };
+  const ownStyle = !isDefaultDocStyle(docStyle);
   const hasIcon = !!(page.icon || page.icon_glyph || page.icon_color);
   /**
    * Légende sur chaque image qui n'en a pas, et numérotation « Figure N : » dans le style de la page
@@ -393,19 +401,14 @@ export function PageView({ id }: { id: string }) {
       wide: !!page.full_width,
       cover: page.cover,
     };
-    const css = [
-      textStyle && (print?.applyStyle ?? true) ? styleCss(textStyle.config, "html", EXPORT_SELECTORS, true) : "",
-      print
-        ? printCss(
-            print,
-            bandContext(),
-            sheet ? sheetSettings.firstNumber : 1,
-            textStyle && (print.applyStyle ?? true) ? bandCss(textStyle.config) : "",
-          )
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    // Pages de garde : non comptées ; {pages} devient alors le nombre de pages numérotées des feuilles.
+    const coverPages = sheet ? leadingCovers(blocks) : 0;
+    const info = sheetInfo.current;
+    const css = await pageExportCss(print, look, bandContext(), {
+      firstNumber: sheet ? sheetSettings.firstNumber : 1,
+      coverPages,
+      lastPage: coverPages && info ? info.count - info.covers : undefined,
+    });
     return renderPageHtml(meta, blocks, sources, t, lang, css);
   };
 
@@ -420,16 +423,7 @@ export function PageView({ id }: { id: string }) {
   // Le PDF est le même document que l'export HTML, imprimé sans l'interface de l'application.
   const exportPdf = async (chosen: PrintSettings) => {
     // Feuille A4 : marges, page de garde et titre sont ceux de la page, comme à l'écran.
-    const settings: PrintSettings = sheet
-      ? {
-          ...chosen,
-          margins: sheetSettings.margins ?? chosen.margins,
-          bandsOnFirstPage: !sheetSettings.cover && chosen.bandsOnFirstPage,
-          showTitle: sheetSettings.showTitle,
-          showIcon: sheetSettings.showTitle,
-          showTags: sheetSettings.showTitle && chosen.showTags,
-        }
-      : chosen;
+    const settings: PrintSettings = pagePrintSettings(chosen, look);
     let html: string;
     try {
       html = await standaloneHtml(settings);
@@ -791,6 +785,9 @@ export function PageView({ id }: { id: string }) {
                           ],
                         },
                       ]),
+                  ...(isDatabase || !ydoc
+                    ? []
+                    : [{ icon: <Palette size={16} />, label: t("docStyle"), onClick: () => setDocStyleOpen(true) }]),
                   {
                     icon: <Download size={16} />,
                     label: t("exportMenu"),
@@ -972,21 +969,25 @@ export function PageView({ id }: { id: string }) {
       )}
 
       {textStyle && <style>{styleCss(textStyle.config, `.${styleScope(textStyle.id)}`)}</style>}
+      {ownStyle && <style>{docStyleCss(docStyle, "editor", ".nt-ds.nt-ds")}</style>}
       <div
         className={`mx-auto pb-40 ${page.full_width || isDatabase || sheet ? "" : "max-w-[900px]"} ${sheet ? "sheet-mode" : ""} ${
           page.font === "sans" ? "" : `page-${page.font}`
-        } ${page.small_text ? "page-small" : ""} ${textStyle ? styleScope(textStyle.id) : ""}`}
+        } ${page.small_text ? "page-small" : ""} ${textStyle ? styleScope(textStyle.id) : ""} ${ownStyle ? "nt-ds" : ""}`}
       >
         <SheetFrame
           sheet={
             sheet && {
               layout: sheet,
               columns,
-              margins: sheetSettings.margins ?? printSettings.margins,
-              bands: styleBands(textStyle?.config) ?? { header: printSettings.header, footer: printSettings.footer },
+              margins: sheetMargins(look, printSettings),
+              bands: docStyleBands(docStyle) ??
+                styleBands(textStyle?.config) ?? { header: printSettings.header, footer: printSettings.footer },
               bandsOnFirstPage: !sheetSettings.cover && printSettings.bandsOnFirstPage,
+              bandsOnCover: !!resolveDocStyle(docStyle).bandsOnCover,
+              onSheets: (info) => (sheetInfo.current = info),
               ctx: bandContext(),
-              fontSize: printSettings.fontSize ?? (page.small_text ? 10 : 11.5),
+              fontSize: sheetFontSize(look, printSettings, !!page.small_text),
               onBackgroundClick: () => editor.current?.focusEnd(),
               onHeadingPages: (pages) => (headingPages.current = pages),
               getEditor: () => editor.current?.editor() ?? null,
@@ -1081,13 +1082,16 @@ export function PageView({ id }: { id: string }) {
             onClose={() => setShareOpen(false)}
           />
         )}
+        {docStyleOpen && ydoc && (
+          <DocStyleDialog doc={ydoc} style={docStyle} readOnly={!canWrite} onClose={() => setDocStyleOpen(false)} />
+        )}
         {printOpen && (
           <PrintDialog
             ctx={bandContext()}
             title={title || t("untitled")}
             hasStyle={!!textStyle}
             forced={{
-              bands: styleBands(textStyle?.config) ?? undefined,
+              bands: docStyleBands(docStyle) ?? styleBands(textStyle?.config) ?? undefined,
               paper: sheet ? { format: "A4", orientation: sheet === "a4-landscape" ? "landscape" : "portrait" } : undefined,
             }}
             onSheetOrientation={(o) => saveMeta({ layout: o === "landscape" ? "a4-landscape" : "a4" })}

@@ -10,6 +10,15 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import * as Y from "yjs";
+import {
+  DOC_FONTS,
+  MARKDOWN_EXTENSIONS,
+  STYLE_SCHEMA,
+  pageStyle,
+  styleProblems,
+  themeList,
+  DOC_THEMES,
+} from "./docstyle.mjs";
 
 const scrypt = promisify(scryptCallback);
 const env = process.env;
@@ -251,6 +260,7 @@ const q = {
   ),
   setInvite: db.prepare("UPDATE shares SET invite = ? WHERE id = ?"),
   ownerName: db.prepare("SELECT username FROM users WHERE id = ?"),
+  styleRows: db.prepare("SELECT data FROM records WHERE user_id = ? AND tbl = 'styles' AND data IS NOT NULL"),
   fileOf: db.prepare("SELECT data FROM records WHERE user_id = ? AND tbl = 'files' AND id = ? AND data IS NOT NULL"),
   hasFile: db.prepare("SELECT 1 FROM records WHERE user_id = ? AND tbl = 'files' AND id = ? AND data IS NOT NULL"),
   addShareFile: db.prepare("INSERT OR IGNORE INTO share_files (share_id, file_id, user_id) VALUES (?, ?, ?)"),
@@ -1264,8 +1274,18 @@ function docMarkdown(doc) {
         ? node.toArray().map(plain).join("")
         : "";
   const attr = (node, name) => node.getAttribute(name);
+  const ALIGN_WORDS = { center: "centre", right: "droite", justify: "justifié" };
+  // Alignement d'un bloc de texte (extension <!-- align: … -->), sauf l'alignement à gauche habituel.
+  const aligned = (node, line) => {
+    const a = ALIGN_WORDS[attr(node, "textAlignment")];
+    return a && line ? `<!-- align: ${a} -->\n${line}` : line;
+  };
   const block = (node, depth) => {
     const name = String(node.nodeName).toLowerCase();
+    const line = blockLine(node, depth, name);
+    return depth === 0 && ["paragraph", "heading", "quote"].includes(name) ? aligned(node, line) : line;
+  };
+  const blockLine = (node, depth, name) => {
     const indent = "  ".repeat(depth);
     const text = textOf(node).trim();
     switch (name) {
@@ -1301,8 +1321,42 @@ function docMarkdown(doc) {
         return [rows[0], `|${" --- |".repeat(cols)}`, ...rows.slice(1)].join("\n");
       }
       case "image": {
+        // Les fichiers de l'utilisateur gardent leur adresse nautila-file: (une réécriture les garde).
         const url = String(attr(node, "url") ?? "");
-        return `![${attr(node, "caption") ?? attr(node, "name") ?? ""}](${/^https?:/.test(url) ? url : "image"})`;
+        const width = Number(attr(node, "previewWidth"));
+        const a = ALIGN_WORDS[attr(node, "textAlignment")];
+        const opts = [Number.isFinite(width) && width > 0 ? `largeur ${Math.round(width)}px` : "", a ?? ""].filter(
+          Boolean,
+        );
+        const image = `![${String(attr(node, "caption") ?? attr(node, "name") ?? "").replace(/[[\]]/g, "")}](${/^(https?|nautila-file):/.test(url) ? url : "image"})`;
+        return opts.length ? `<!-- image: ${opts.join(", ")} -->\n${image}` : image;
+      }
+      case "coverpage": {
+        const keys = [
+          ["title", "titre"],
+          ["subtitle", "sous-titre"],
+          ["authors", "auteurs"],
+          ["institution", "établissement"],
+          ["date", "date"],
+          ["note", "mention"],
+          ["logo", "logo"],
+        ];
+        // Plusieurs auteurs : une ligne « auteur: » chacun ; les autres champs sur une ligne.
+        const lines = keys.flatMap(([k, label]) => {
+          const values = String(attr(node, k) ?? "")
+            .replace(/-->/g, "")
+            .split(/\s*\n\s*/)
+            .map((v) => v.trim())
+            .filter(Boolean);
+          if (!values.length) return [];
+          if (k === "authors" && values.length > 1) return values.map((v) => `auteur: ${v}`);
+          return [`${label}: ${values.join(" / ")}`];
+        });
+        return `<!-- page de garde\n${lines.join("\n")}\n-->`;
+      }
+      case "spacer": {
+        const h = Number(attr(node, "height"));
+        return `<!-- espace: ${Number.isFinite(h) && h > 0 ? h : 10}mm -->`;
       }
       case "mathblock":
         return `$$${attr(node, "latex") ?? ""}$$`;
@@ -1311,9 +1365,9 @@ function docMarkdown(doc) {
       case "divider":
         return "---";
       case "toc":
-        return "[sommaire]";
+        return "<!-- sommaire -->";
       case "figures":
-        return "[table des figures]";
+        return "<!-- table des figures -->";
       default:
         return text ? `${indent}${text}` : "";
     }
@@ -1404,6 +1458,33 @@ function pageText(page) {
   return page.body ?? (stored ? stored.base : page.import_md) ?? "";
 }
 
+/** Paramètre `theme` des outils de page. */
+const THEME_PARAM = {
+  type: "string",
+  enum: Object.keys(DOC_THEMES),
+  description: `Thème du document : ${Object.entries(DOC_THEMES)
+    .map(([k, t]) => `"${k}" (${t.label})`)
+    .join(", ")} ; "nautila" est le rendu habituel`,
+};
+
+/** Thème et style demandés à un outil (vérifiés), ou null s'il n'y en a pas. */
+function styleEdit(theme, style) {
+  if (theme === undefined && style === undefined) return null;
+  if (theme !== undefined && theme !== null && !Object.hasOwn(DOC_THEMES, theme))
+    throw new HttpError(
+      400,
+      `theme doit valoir ${Object.keys(DOC_THEMES)
+        .map((k) => `"${k}"`)
+        .join(", ")}`,
+    );
+  if (style !== undefined && style !== null) {
+    const problems = styleProblems(style);
+    if (problems.length) throw new HttpError(400, `Style refusé :\n- ${problems.slice(0, 20).join("\n- ")}`);
+    if (JSON.stringify(style).length > 20_000) throw new HttpError(413, "style trop volumineux");
+  }
+  return { ...(theme !== undefined ? { theme } : {}), ...(style !== undefined ? { style } : {}) };
+}
+
 const TOOLS = [
   {
     name: "search_notes",
@@ -1445,13 +1526,21 @@ const TOOLS = [
   },
   {
     name: "read_page",
-    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`) et les changements de section, et \`sheet\` donne la mise en page : respecte ce format (longueur des pages, sauts de page) si tu proposes une version modifiée. Pour enregistrer une modification, utilise update_page.`,
+    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`), les sections et les extensions de mise en page (page de garde, sommaire, alignements, espaces, largeur des images : voir \`markdown_extensions\`), et \`sheet\` donne la mise en page : respecte ce format si tu proposes une version modifiée. \`style\` donne le style du document (thème, polices, couleurs, code, tableaux, en-tête et pied de page, marges) : \`document\` ce que la page règle elle-même, \`effective\` le résultat avec le thème ; \`themes\` et \`fonts\` listent les valeurs possibles. Pour enregistrer une modification, utilise update_page ; pour voir le résultat imprimé, render_page.`,
     inputSchema: { type: "object", properties: { page_id: str() }, required: ["page_id"] },
     run(user, { page_id }) {
       const page = findPage(user, page_id);
       const layout = pageFormat(page);
       const text = pageText(page);
-      const sheet = layout ? { format: PAGE_FORMATS[layout], ...sheetSettingsOf(pageDoc(page)) } : undefined;
+      const doc = pageDoc(page);
+      const sheet = layout ? { format: PAGE_FORMATS[layout], ...sheetSettingsOf(doc) } : undefined;
+      const stored = storedEdits(page.import_md);
+      let style;
+      try {
+        style = pageStyle(doc, stored ? unapplied(stored.edits, page.ydoc) : []);
+      } catch {
+        style = pageStyle(null);
+      }
       return {
         id: page.id,
         title: page.title,
@@ -1459,6 +1548,10 @@ const TOOLS = [
         layout,
         ...(sheet ? { sheet } : {}),
         text,
+        style,
+        themes: themeList(),
+        fonts: DOC_FONTS,
+        markdown_extensions: MARKDOWN_EXTENSIONS,
         flashcards: q.cardsOf.all(user.id, page_id),
       };
     },
@@ -1568,7 +1661,7 @@ const TOOLS = [
   },
   {
     name: "create_page",
-    description: `Crée une nouvelle page de notes à partir de Markdown (fiche de révision, résumé, devoir à rendre…). Le contenu est mis en forme à la première ouverture dans l'application. Avec layout "a4" ou "a4-landscape", la page est un document en feuilles A4 (imprimable tel quel) : une ligne \`${PAGE_BREAK}\` y force un saut de page.`,
+    description: `Crée une nouvelle page de notes à partir de Markdown (fiche de révision, résumé, devoir à rendre…). Le contenu est mis en forme à la première ouverture dans l'application. Avec layout "a4" ou "a4-landscape", la page est un document en feuilles A4 (imprimable tel quel) : une ligne \`${PAGE_BREAK}\` y force un saut de page, et les extensions de mise en page s'écrivent en commentaires HTML (${MARKDOWN_EXTENSIONS.map((e) => e.name).join(", ")} ; syntaxe complète dans read_page.markdown_extensions et update_page). \`theme\` et \`style\` règlent la mise en forme du document comme dans update_page. Vérifie le résultat avec render_page.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1580,13 +1673,16 @@ const TOOLS = [
           enum: ["a4", "a4-landscape"],
           description: "Document en feuilles A4 (portrait ou paysage) ; sans cette valeur, page libre",
         },
+        theme: THEME_PARAM,
+        style: STYLE_SCHEMA,
       },
       required: ["title", "markdown"],
     },
-    run(user, { title, markdown, parent_id, layout }) {
+    run(user, { title, markdown, parent_id, layout, theme, style }) {
       if (parent_id) findPage(user, parent_id);
       if (layout !== undefined && layout !== null && !Object.hasOwn(PAGE_FORMATS, layout))
         throw new HttpError(400, 'layout doit valoir "a4" ou "a4-landscape"');
+      const look = styleEdit(theme, style);
       const id = uuid();
       const now = Date.now();
       const body = text(markdown, 2 * MB);
@@ -1600,7 +1696,8 @@ const TOOLS = [
         position: now,
         ydoc: null,
         body,
-        import_md: body,
+        // Mise en forme demandée : appliquée avec le contenu à la première ouverture.
+        import_md: look ? editsMark(body, [{ id: uuid(), ...look }]) : body,
         created_at: now,
         updated_at: now,
         deleted_at: null,
@@ -1618,7 +1715,20 @@ const TOOLS = [
   },
   {
     name: "update_page",
-    description: `Modifie une page existante : remplace tout son contenu par du Markdown (mode "replace", par défaut) ou ajoute du Markdown à la fin (mode "append"), change son titre, ou son format (layout "a4", "a4-landscape" ou "free" pour une page libre). Pour une réécriture, lis d'abord la page avec read_page et renvoie-la entière : ce qui n'est pas dans le Markdown (images, dessins, flashcards, mise en forme avancée) est perdu en mode "replace", préfère "append" pour un simple ajout. Dans un document A4, une ligne \`${PAGE_BREAK}\` force un saut de page. La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte), et la version précédente reste dans son historique.`,
+    description: `Modifie une page existante : remplace tout son contenu par du Markdown (mode "replace", par défaut) ou ajoute du Markdown à la fin (mode "append"), change son titre, son format (layout "a4", "a4-landscape" ou "free" pour une page libre) ou la mise en forme du document (theme, style). Pour une réécriture, lis d'abord la page avec read_page et renvoie-la entière : ce qui n'est pas dans le Markdown (dessins, flashcards, mise en forme avancée) est perdu en mode "replace", préfère "append" pour un simple ajout.
+
+Mise en page dans le Markdown (commentaires HTML, ignorés par les autres outils) :
+${MARKDOWN_EXTENSIONS.map((e) => `- ${e.name} : ${e.syntax.replace(/\n/g, " ⏎ ")} → ${e.effect}`).join("\n")}
+
+Style du document (gardé avec la page, pas dans le texte) : \`theme\` choisit un point de départ (${Object.entries(
+      DOC_THEMES,
+    )
+      .map(([k, t]) => `"${k}" : ${t.description}`)
+      .join(
+        " ; ",
+      )}) ; \`style\` le surcharge par une modification partielle (polices, tailles, couleurs, titres h1–h4, code, tableaux, en-tête et pied de page avec {page}, {pages}, {titre}, {date}, marges, premier numéro de page). Exemple : theme "rapport-sobre" et style {"footer": {"center": "page {page} / {pages}"}}. Sans style, une page garde exactement son rendu.
+
+La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte), et la version précédente reste dans son historique. Vérifie le résultat avec render_page.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1631,10 +1741,12 @@ const TOOLS = [
           enum: ["a4", "a4-landscape", "free"],
           description: "Nouveau format, facultatif : feuilles A4 portrait ou paysage, ou page libre",
         },
+        theme: THEME_PARAM,
+        style: STYLE_SCHEMA,
       },
       required: ["page_id"],
     },
-    run(user, { page_id, markdown, mode = "replace", title, layout }) {
+    run(user, { page_id, markdown, mode = "replace", title, layout, theme, style }) {
       const page = findPage(user, page_id);
       if (page.kind === "database") throw new HttpError(400, "Une base de données ne se modifie pas avec cet outil");
       if (page.locked)
@@ -1653,8 +1765,9 @@ const TOOLS = [
           throw new HttpError(400, 'layout doit valoir "a4", "a4-landscape" ou "free"');
         format = layout;
       }
-      if (markdown === undefined && title === undefined && format === undefined)
-        throw new HttpError(400, "Rien à modifier : donne markdown, title ou layout");
+      const look = styleEdit(theme, style);
+      if (markdown === undefined && title === undefined && format === undefined && !look)
+        throw new HttpError(400, "Rien à modifier : donne markdown, title, layout, theme ou style");
 
       const md = markdown === undefined ? undefined : text(markdown, 2 * MB);
       const next = { ...page, updated_at: Date.now() };
@@ -1666,8 +1779,9 @@ const TOOLS = [
       }
 
       const stored = storedEdits(page.import_md);
-      const edit = { id: uuid() };
+      const edit = { id: uuid(), ...(look ?? {}) };
       if (md !== undefined) Object.assign(edit, { mode, markdown: md });
+      const wanted = (e) => e.mode || "layout" in e || "theme" in e || "style" in e;
       if (!page.ydoc) {
         // Page jamais ouverte : son contenu en attente est réécrit (le format suit la ligne de la page,
         // sauf pour une page partagée, dont le document fait foi).
@@ -1680,13 +1794,13 @@ const TOOLS = [
           delete edit.markdown;
         }
         if (format !== undefined && share) edit.layout = format;
-        if (edit.mode || "layout" in edit) edits = [...edits, edit];
+        if (wanted(edit)) edits = [...edits, edit];
         next.import_md = edits.length ? editsMark(base, edits) : base;
       } else {
         let edits = stored ? unapplied(stored.edits, page.ydoc) : [];
         if (md !== undefined && mode === "replace") edits = edits.filter((e) => !e.mode);
         if (format !== undefined) edit.layout = format;
-        if (edit.mode || "layout" in edit) edits = [...edits, edit];
+        if (wanted(edit)) edits = [...edits, edit];
         next.import_md = edits.length ? editsMark(null, edits) : null;
       }
       if (storedEdits(next.import_md)?.edits.length > MAX_PENDING_EDITS)
@@ -1702,6 +1816,59 @@ const TOOLS = [
         applied: storedEdits(next.import_md)
           ? "à l'ouverture de la page dans l'application (tout de suite si elle est ouverte)"
           : "immédiatement",
+      };
+    },
+  },
+  {
+    name: "render_page",
+    description:
+      'Rend une page telle qu\'elle s\'imprime (même moteur et même mise en forme que l\'export PDF de l\'application : thème, polices intégrées, page de garde, sommaire numéroté, en-têtes et pieds), modifications en attente comprises. format "pdf" (par défaut) renvoie le PDF ; format "png" renvoie une image par page (pages : "1-3,5", 20 au plus). Sert à vérifier une mise en page après update_page. Les images venues d\'autres sites ne sont pas chargées.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: str(),
+        format: { type: "string", enum: ["pdf", "png"], description: 'Par défaut "pdf"' },
+        pages: str({ description: 'Pages à rendre en PNG, ex. "1-3,5" (par défaut les 20 premières)' }),
+        scale: { type: "number", description: "Échelle des images PNG (0,5 à 3 ; 1,5 par défaut ≈ 108 ppp)" },
+      },
+      required: ["page_id"],
+    },
+    async run(user, { page_id, format = "pdf", pages, scale }) {
+      const page = findPage(user, page_id);
+      if (page.kind === "database") throw new HttpError(400, "Une base de données ne se rend pas avec cet outil");
+      if (format !== "pdf" && format !== "png") throw new HttpError(400, 'format doit valoir "pdf" ou "png"');
+      const zoom = scale === undefined ? 1.5 : Number(scale);
+      if (!Number.isFinite(zoom) || zoom < 0.5 || zoom > 3) throw new HttpError(400, "scale doit être entre 0,5 et 3");
+      const result = await renderQueued(() => renderPageOf(user, page, { format, pages, scale: zoom }));
+      const name = `${(page.title || "page").replace(/[\\/:*?"<>|]/g, "-").slice(0, 80)}.pdf`;
+      const summary = {
+        type: "text",
+        text: JSON.stringify({
+          id: page.id,
+          title: page.title,
+          layout: pageFormat(page),
+          pages: result.pages,
+          cover_pages: result.cover_pages,
+          first_page_number: result.first_page_number,
+          ...(format === "png" ? { rendered: result.images.map((i) => i.page) } : { file: name }),
+        }),
+      };
+      if (format === "png")
+        return {
+          content: [summary, ...result.images.map((i) => ({ type: "image", data: i.png, mimeType: "image/png" }))],
+        };
+      return {
+        content: [
+          summary,
+          {
+            type: "resource",
+            resource: {
+              uri: `nautila://render/${page.id}.pdf`,
+              mimeType: "application/pdf",
+              blob: result.pdf.toString("base64"),
+            },
+          },
+        ],
       };
     },
   },
@@ -1757,7 +1924,112 @@ const TOOLS = [
   },
 ];
 
-function mcpMessage(user, msg) {
+/** Rendus en cours : un ou deux à la fois (Chromium est gourmand), les autres attendent. */
+const RENDER_SLOTS = Math.max(1, num(env.RENDER_CONCURRENCY, 2));
+let renderActive = 0;
+const renderWaiting = [];
+async function renderQueued(task) {
+  if (renderActive >= RENDER_SLOTS) {
+    if (renderWaiting.length >= 20) throw new HttpError(429, "Trop de rendus en attente, réessaie dans un instant");
+    await new Promise((go) => renderWaiting.push(go));
+  }
+  renderActive++;
+  try {
+    return await task();
+  } finally {
+    renderActive--;
+    renderWaiting.shift()?.();
+  }
+}
+
+/** Rendu d'une page (voir server/render.mjs) : ligne de la page, style de texte, réglages d'impression, fichiers. */
+async function renderPageOf(user, page, options) {
+  const { renderPage, RenderUnavailable } = await import("./render.mjs");
+  const record = (tbl, id) => {
+    const row = id ? q.record.get(user.id, tbl, id) : undefined;
+    try {
+      return row ? JSON.parse(row.data) : null;
+    } catch {
+      return null;
+    }
+  };
+  // Style de texte : celui de la page, sinon le style par défaut ("none" : aucun).
+  let style = null;
+  if (page.style_id !== "none") {
+    style = record("styles", page.style_id);
+    style ??=
+      q.styleRows
+        .all(user.id)
+        .map((row) => JSON.parse(row.data))
+        .find((s) => s.is_default) ?? null;
+  }
+  let textStyle = null;
+  try {
+    textStyle = style?.config ? JSON.parse(style.config) : null;
+  } catch {
+    /* style illisible : aucun */
+  }
+  let print = null;
+  try {
+    const setting = record("settings", "print");
+    print = setting ? JSON.parse(setting.value) : null;
+  } catch {
+    /* réglages illisibles : ceux par défaut */
+  }
+  const list = q.pageList.all(user.id);
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const trail = [];
+  for (let p = byId.get(page.parent_id); p && trail.length < 20; p = byId.get(p.parent_id))
+    trail.unshift(p.title || "Sans titre");
+  const input = {
+    page: {
+      id: page.id,
+      title: page.title ?? "",
+      icon: page.icon ?? null,
+      layout: page.layout ?? null,
+      font: page.font ?? "sans",
+      small_text: page.small_text ?? 0,
+      full_width: page.full_width ?? 0,
+      cover: typeof page.cover === "string" ? page.cover : null,
+      tags: typeof page.tags === "string" ? page.tags : null,
+      share_id: page.share_id ?? null,
+    },
+    ydoc: typeof page.ydoc === "string" && page.ydoc ? page.ydoc : null,
+    importMd: typeof page.import_md === "string" ? page.import_md : null,
+    textStyle,
+    print,
+    pages: list.map((p) => ({ id: p.id, title: p.title ?? "", icon: p.icon ?? null })),
+    path: trail.join(" › "),
+    lang: "fr",
+  };
+  const loadFile = (url) => {
+    const m = /^nautila-file:([\w-]{1,64})$/.exec(url);
+    if (!m) return null;
+    const row =
+      q.fileOf.get(user.id, m[1]) ?? (page.share_id ? q.sharedFile.get(page.share_id, m[1], user.id) : undefined);
+    if (!row || row.data.length > 20_000_000) return null;
+    const file = JSON.parse(row.data);
+    return {
+      name: String(file.name ?? ""),
+      mime: String(file.mime ?? "application/octet-stream"),
+      data: String(file.data ?? ""),
+    };
+  };
+  try {
+    return await renderPage({ staticDir: STATIC_DIR, input, loadFile, ...options });
+  } catch (err) {
+    if (err instanceof RenderUnavailable) throw new HttpError(503, err.message);
+    console.error(err);
+    throw new HttpError(
+      500,
+      `Le rendu a échoué : ${String(err?.message ?? err)
+        .split("\n")[0]
+        .slice(0, 200)}`,
+    );
+  }
+}
+
+async function mcpMessage(user, msg) {
   const reply = (result) => ({ jsonrpc: "2.0", id: msg.id, result });
   const fail = (code, message) => ({ jsonrpc: "2.0", id: msg?.id ?? null, error: { code, message } });
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return fail(-32600, "invalid request");
@@ -1780,7 +2052,7 @@ function mcpMessage(user, msg) {
       if (!tool) return fail(-32602, "unknown tool");
       try {
         const args = msg.params.arguments;
-        const result = tool.run(user, args && typeof args === "object" ? args : {});
+        const result = await tool.run(user, args && typeof args === "object" ? args : {});
         return reply(result?.content ? result : { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (err) {
         if (!(err instanceof HttpError)) console.error(err);
@@ -2066,23 +2338,25 @@ async function handle(req, res) {
     if (!mcpHits.take(user.id)) throw new HttpError(429, "too many requests");
     const body = await readJson(req, MCP_BODY, true);
     if (!Array.isArray(body)) {
-      const out = mcpMessage(user, body);
+      const out = await mcpMessage(user, body);
       return out === null ? void res.writeHead(202, { ...SECURITY, ...cors }).end() : send(200, out);
     }
     // Requête groupée : quelques messages au plus, chacun compté dans la limite par minute.
-    const out = body
-      .map((m, i) => {
-        if (i >= MCP_BATCH || (i > 0 && !mcpHits.take(user.id)))
-          return m?.id === undefined
-            ? null
-            : {
-                jsonrpc: "2.0",
-                id: m.id,
-                error: { code: -32000, message: i >= MCP_BATCH ? "batch too large" : "too many requests" },
-              };
-        return mcpMessage(user, m);
-      })
-      .filter(Boolean);
+    const out = (
+      await Promise.all(
+        body.map((m, i) => {
+          if (i >= MCP_BATCH || (i > 0 && !mcpHits.take(user.id)))
+            return m?.id === undefined
+              ? null
+              : {
+                  jsonrpc: "2.0",
+                  id: m.id,
+                  error: { code: -32000, message: i >= MCP_BATCH ? "batch too large" : "too many requests" },
+                };
+          return mcpMessage(user, m);
+        }),
+      )
+    ).filter(Boolean);
     if (out.length === 0) return void res.writeHead(202, { ...SECURITY, ...cors }).end();
     return send(200, out);
   }

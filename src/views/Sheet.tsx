@@ -152,6 +152,8 @@ type Measured = {
   notes: Map<string, { number: number; text: string }>;
   /** Mesure différée des lignes d'un bloc. */
   lazy: Map<string, () => void>;
+  /** Pages de garde (blocs). */
+  covers: Set<string>;
 };
 
 /** Résultat de la mise en page, pour l'affichage. */
@@ -162,6 +164,8 @@ type Layout = {
   /** Blocs de premier niveau qui commencent sur chaque feuille. */
   sheets: string[][];
   notes: Map<string, { number: number; text: string }>;
+  /** Feuilles occupées par une page de garde. */
+  coverSheets: number[];
 };
 
 const EMPTY: Layout = {
@@ -172,6 +176,7 @@ const EMPTY: Layout = {
     wanted: [],
   },
   specs: [],
+  coverSheets: [],
   css: "",
   sheets: [[]],
   notes: new Map(),
@@ -192,6 +197,7 @@ export function SheetStage({
   margins,
   bands,
   bandsOnFirstPage,
+  bandsOnCover = false,
   firstNumber = 1,
   breakBeforeH1 = false,
   ctx,
@@ -201,6 +207,7 @@ export function SheetStage({
   onMarginsChange,
   onBackgroundClick,
   onHeadingPages,
+  onSheets,
   above,
   overlay,
   children,
@@ -211,6 +218,9 @@ export function SheetStage({
   margins: Margins;
   bands: { header: Band; footer: Band };
   bandsOnFirstPage: boolean;
+  /** En-tête et pied aussi sur les pages de garde. */
+  bandsOnCover?: boolean;
+  /** Numéro de la première feuille numérotée (les pages de garde du début ne comptent pas). */
   firstNumber?: number;
   breakBeforeH1?: boolean;
   ctx: BandContext;
@@ -224,6 +234,8 @@ export function SheetStage({
   onBackgroundClick: () => void;
   /** Numéro de la feuille de chaque titre (sommaire du PDF). */
   onHeadingPages?: (pages: Record<string, number>) => void;
+  /** Nombre de feuilles et de pages de garde au début (numéros du PDF). */
+  onSheets?: (info: { count: number; covers: number }) => void;
   /** Contenu affiché au-dessus des feuilles (titre quand il n'est pas sur la feuille). */
   above?: React.ReactNode;
   /** Calque posé sur toutes les feuilles (dessins), en pixels de la feuille. */
@@ -233,6 +245,8 @@ export function SheetStage({
   const t = useT();
   const headingPagesRef = useRef(onHeadingPages);
   headingPagesRef.current = onHeadingPages;
+  const sheetsRef = useRef(onSheets);
+  sheetsRef.current = onSheets;
   const scope = `sheet-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [zoom, setZoomState] = useState<Zoom>(() => stored(ZOOM_KEY, readZoom));
   const setZoom = (z: Zoom) => {
@@ -310,6 +324,7 @@ export function SheetStage({
       // Titre de la page en haut du flux : il reste en haut de la première feuille.
       const head = el.querySelector<HTMLElement>(":scope > .sheet-head");
       if (head && head.offsetHeight) blocks.push({ id: "__head", top: 0, height: head.offsetHeight, section: 0 });
+      const covers = new Set<string>();
       let noteNumber = 0;
       const pendingNotes: { block: FlowBlock; key: string; offset: number }[] = [];
       for (const outer of el.querySelectorAll<HTMLElement>(".bn-editor > .bn-block-group > .bn-block-outer")) {
@@ -329,7 +344,12 @@ export function SheetStage({
           section,
         };
         spacerSum += ownTotal;
-        if (type === "pageBreak") block.kind = "pageBreak";
+        if (type === "coverPage") {
+          // Page de garde : seule sur sa feuille.
+          block.breakBefore = true;
+          block.breakAfter = true;
+          covers.add(id);
+        } else if (type === "pageBreak") block.kind = "pageBreak";
         else if (type === "sectionBreak") {
           block.kind = "sectionBreak";
           const s = outer.querySelector<HTMLElement>(".section-break");
@@ -395,7 +415,7 @@ export function SheetStage({
         }
         probe.replaceChildren();
       }
-      return { blocks, specs, lines, rows, notes, lazy };
+      return { blocks, specs, lines, rows, notes, lazy, covers };
     };
 
     const run = () => {
@@ -471,6 +491,11 @@ export function SheetStage({
         }
       }
       setSpacers(text);
+      const sheets: string[][] = pagination.pages.map(() => []);
+      for (const p of pagination.placements) if (p.id !== "__head") sheets[p.page].push(p.id);
+      const coverSheets = sheets.flatMap((ids, k) => (ids.some((id) => m.covers.has(id)) ? [k] : []));
+      let leading = 0;
+      while (coverSheets.includes(leading)) leading++;
       // Sommaire et table des figures : numéro de la feuille de chaque titre et de chaque image (celle
       // du bloc de premier niveau qui le contient).
       const pageOf = new Map(pagination.placements.map((p) => [p.id, p.page]));
@@ -483,21 +508,21 @@ export function SheetStage({
         for (let up = top?.parentElement?.closest<HTMLElement>(".bn-block-outer"); up; up = up.parentElement?.closest<HTMLElement>(".bn-block-outer"))
           top = up;
         const page = top?.dataset.id !== undefined ? pageOf.get(top.dataset.id) : undefined;
-        if (own?.dataset.id && page !== undefined) headingPages[own.dataset.id] = page + firstNumber;
+        if (own?.dataset.id && page !== undefined) headingPages[own.dataset.id] = page + firstNumber - leading;
       }
       for (const [id, n] of Object.entries(headingPages))
         css += `\n.${scope} .toc button[data-heading="${safeId(id)}"] { --toc-page: "${n}"; }`;
       headingPagesRef.current?.(headingPages);
-      const sheets: string[][] = pagination.pages.map(() => []);
-      for (const p of pagination.placements) if (p.id !== "__head") sheets[p.page].push(p.id);
+      sheetsRef.current?.({ count: pagination.pages.length, covers: leading });
       setState((prev) =>
         prev.css === css &&
+        prev.coverSheets.join() === coverSheets.join() &&
         JSON.stringify(prev.pagination.pages) === JSON.stringify(pagination.pages) &&
         JSON.stringify([...prev.notes]) === JSON.stringify([...m.notes]) &&
         prev.specs.length === m.specs.length &&
         prev.specs.every((s, i) => s.width === m.specs[i].width && s.columns === m.specs[i].columns && s.margins === m.specs[i].margins)
           ? prev
-          : { pagination, specs: m.specs, css, sheets, notes: m.notes },
+          : { pagination, specs: m.specs, css, sheets, notes: m.notes, coverSheets },
       );
     };
     const schedule = () => {
@@ -620,7 +645,7 @@ export function SheetStage({
     else if (action === "select") selectSheet(editor, state.sheets, k);
     else if (action === "rotate") rotateSheet(editor, state.sheets, k, isLandscape(k), base.width > base.height);
     else if (
-      await confirmDialog({ message: t("sheetDeleteConfirm").replace("{n}", String(k + firstNumber)), danger: true })
+      await confirmDialog({ message: t("sheetDeleteConfirm").replace("{n}", String(numberOf(k))), danger: true })
     ) {
       deleteSheet(editor, state.sheets, k);
       editor.focus();
@@ -628,9 +653,12 @@ export function SheetStage({
     }
   };
 
-  const numberOf = (k: number) => k + firstNumber;
-  // (nombre de feuilles, comme dans le PDF)
-  const total = sheetCount;
+  // Pages de garde du début : ni numéro, ni en-tête, et elles ne comptent pas.
+  let leadingCovers = 0;
+  while (state.coverSheets.includes(leadingCovers)) leadingCovers++;
+  const numberOf = (k: number) => k + firstNumber - leadingCovers;
+  // (nombre de feuilles numérotées, comme dans le PDF)
+  const total = sheetCount - leadingCovers;
   const band = (b: Band, k: number) =>
     (["left", "center", "right"] as const).map((side) => (
       <span
@@ -690,7 +718,7 @@ export function SheetStage({
               if (e.key === "Enter") {
                 e.preventDefault();
                 const n = parseInt(e.currentTarget.value, 10);
-                if (Number.isFinite(n)) goTo(n - firstNumber);
+                if (Number.isFinite(n)) goTo(n - firstNumber + leadingCovers);
               } else if (e.key === "Escape") getEditor()?.focus();
             }}
           />
@@ -762,7 +790,7 @@ export function SheetStage({
             specs={specs}
             pages={pagination.pages}
             current={current}
-            firstNumber={firstNumber}
+            firstNumber={firstNumber - leadingCovers}
             flow={flow}
             onPick={(k) => goTo(k)}
             onMove={(from, to) => {
@@ -836,7 +864,7 @@ export function SheetStage({
                 origins={origins}
                 notes={state.notes}
                 bands={bands}
-                showBands={(k) => k > 0 || bandsOnFirstPage}
+                showBands={(k) => (k > 0 || bandsOnFirstPage) && (bandsOnCover || !state.coverSheets.includes(k))}
                 band={band}
                 columns={columns}
                 rulers={rulers}

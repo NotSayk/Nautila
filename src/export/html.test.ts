@@ -467,3 +467,34 @@ describe("escapeHtml", () => {
     expect(escapeHtml(`<a href="x">&'￼`)).toBe("&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
   });
 });
+
+describe("page de garde et espace vertical", () => {
+  it("rend la page de garde centrée (échappée, logo intégré) et l'espace en millimètres", () => {
+    const s = emptySources();
+    s.files.set("nautila-file:logo", { name: "logo.png", mime: "image/png", data: PNG });
+    const blocks: ExportBlock[] = [
+      {
+        id: "c",
+        type: "coverPage",
+        props: {
+          title: "Rapport <final>",
+          subtitle: "",
+          authors: "Alice\nBob",
+          institution: "Université",
+          date: "2026",
+          logo: "nautila-file:logo",
+          note: "",
+        },
+      },
+      { id: "s", type: "spacer", props: { height: 25 } },
+    ];
+    expect([...collectNeeds(blocks, emptySources()).files]).toEqual(["nautila-file:logo"]);
+    const html = renderBlocksHtml(blocks, s, t);
+    expect(html).toContain('<section class="nt-cover">');
+    expect(html).toContain(`<img class="nt-cover-logo" src="data:image/png;base64,${PNG}"`);
+    expect(html).toContain('<div class="nt-cover-title">Rapport &lt;final&gt;</div>');
+    expect(html).toContain('<div class="nt-cover-authors">Alice<br>Bob</div>');
+    expect(html).not.toContain("nt-cover-subtitle");
+    expect(html).toContain('<div class="nt-space" style="height:25mm"></div>');
+  });
+});

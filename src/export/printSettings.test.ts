@@ -39,6 +39,24 @@ describe("en-têtes et pieds de page", () => {
 });
 
 describe("printCss", () => {
+  it("laisse les pages de garde sans en-tête ni pied, et hors numérotation", () => {
+    const s = settings({ footer: { left: "", center: "page {page} / {pages}", right: "" } });
+    const css = printCss(s, ctx, 1, "", { coverPages: 1, lastPage: 3 });
+    expect(css).toContain('@page nt-cover { @top-left { content: ""; }');
+    expect(css).toMatch(/@page nt-cover \{.*@bottom-center \{ content: ""; \}/);
+    // La page de garde compte 0 : la page suivante porte le numéro 1, et {pages} vaut le nombre donné.
+    expect(css).toContain("@page :first { counter-increment: page 0; }");
+    expect(css).toContain('"page " counter(page) " / " "3"');
+    // Le titre de la page n'ajoute pas une feuille avant la page de garde.
+    expect(css).toContain(".page > header { display: none; }");
+    expect(printCss(s, ctx, 1, "", { coverPages: 1, bandsOnCover: true })).not.toContain("@page nt-cover {");
+    // Sans page de garde : rien ne change.
+    const plain = printCss(s, ctx, 1);
+    expect(plain).not.toContain("counter-increment");
+    expect(plain).not.toContain(".page > header");
+    expect(plain).toContain('"page " counter(page) " / " counter(pages)');
+  });
+
   it("règle le format, l'orientation et les marges", () => {
     const css = printCss(
       settings({ format: "A5", orientation: "landscape", margins: { top: 5, right: 6, bottom: 7, left: 8 } }),

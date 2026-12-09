@@ -1,4 +1,5 @@
 import type * as Y from "yjs";
+import { DOC_THEMES, type DocTheme } from "../editor/docStyle";
 import { pageLayout, type PageLayout } from "./pages";
 
 /**
@@ -19,6 +20,10 @@ export type PendingEdit = {
   markdown?: string;
   /** Format demandé (null : page libre) ; absent : inchangé. */
   layout?: PageLayout | null;
+  /** Thème du style du document (null : celui de l'application). */
+  theme?: DocTheme | null;
+  /** Valeurs du style du document à fusionner (null : toutes retirées). Voir editor/docStyle.ts. */
+  style?: Record<string, unknown> | null;
 };
 
 /** `base` : contenu d'une page jamais ouverte (Markdown, ou avec les repères HTML/blocs de l'import). */
@@ -34,6 +39,9 @@ function cleanEdit(raw: unknown): PendingEdit | null {
     edit.markdown = r.markdown;
   }
   if (r.layout === null || pageLayout(r.layout)) edit.layout = pageLayout(r.layout);
+  if (r.theme === null || DOC_THEMES.includes(r.theme as DocTheme)) edit.theme = r.theme as DocTheme | null;
+  if (r.style === null || (r.style && typeof r.style === "object" && !Array.isArray(r.style)))
+    edit.style = r.style as Record<string, unknown> | null;
   return edit;
 }
 
