@@ -1,6 +1,6 @@
 {
   "name": "nautila",
-  "version": "0.6.13",
+  "version": "0.6.14",
   "description": "Espace de notes hors connexion, gratuit et open source, pensé pour les étudiants.",
   "scripts": {
     "dev": "vite",
