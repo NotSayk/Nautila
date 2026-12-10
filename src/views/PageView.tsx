@@ -34,7 +34,7 @@ import {
   Hash,
   RotateCcw,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { InkLayer } from "../editor/InkLayer";
 import { inkArray, inkByBlock } from "../editor/ink";
@@ -169,6 +169,35 @@ function PageList({ title, pages }: { title: string; pages: PageMeta[] }) {
       </div>
     </section>
   );
+}
+
+/**
+ * Titre de la page : passe à la ligne et grandit avec le texte (jamais coupé ni à faire défiler). Un
+ * titre reste sur un seul paragraphe : Entrée passe au contenu, un retour à la ligne collé devient un
+ * espace.
+ */
+function TitleField(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // Largeur changée (fenêtre, zoom des feuilles, police chargée) : nouvelle hauteur.
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    void document.fonts?.ready.then(fit);
+    return () => observer.disconnect();
+  }, [props.value]);
+  return <textarea ref={ref} rows={1} {...props} />;
 }
 
 export function PageView({ id }: { id: string }) {
@@ -517,12 +546,12 @@ export function PageView({ id }: { id: string }) {
           {(page.kind === "semester" || page.kind === "course") && (
             <p className="mb-1 text-xs font-medium text-muted">{t(page.kind === "semester" ? "semester" : "course")}</p>
           )}
-          <input
+          <TitleField
             value={title}
             autoFocus={!page.title}
             readOnly={!!page.locked}
             placeholder={t("untitled")}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
             onBlur={() => title !== page.title && saveMeta({ title })}
             onKeyDown={(e) => {
               // Entrée ou flèche bas : on passe du titre au contenu, comme dans un document.
@@ -531,7 +560,7 @@ export function PageView({ id }: { id: string }) {
               e.currentTarget.blur();
               editor.current?.focus();
             }}
-            className="page-title w-full bg-transparent text-[40px] font-bold leading-[1.2] placeholder:text-faint"
+            className="page-title block w-full resize-none overflow-hidden bg-transparent text-[40px] font-bold leading-[1.2] placeholder:text-faint"
           />
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {tags.map((tag) => (
