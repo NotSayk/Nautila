@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   arrange,
+  wordStart,
   blockCss,
   COLUMN_GAP,
   FOOTNOTE_SEPARATOR,
@@ -189,5 +190,20 @@ describe("pagination des feuilles", () => {
     );
     expect(blockCss(".s", [{ id: '"]{}', dy: 5 }, { id: "b", dx: 0, dy: 0 }])).toBe("");
     expect(COLUMN_GAP).toBeGreaterThan(0);
+  });
+});
+
+describe("coupure d'un paragraphe entre deux feuilles", () => {
+  const text = "On y trouvait à la fois la lecture des formulaires";
+  it("ne coupe jamais au milieu d'un mot", () => {
+    const at = text.indexOf("ture");
+    expect(wordStart(text, at)).toBe(text.indexOf("lecture"));
+    expect(wordStart(text, text.indexOf("lecture"))).toBe(text.indexOf("lecture"));
+    expect(wordStart(text, 0)).toBe(0);
+  });
+  it("coupe après un trait d'union, et dans un mot plus long qu'une ligne", () => {
+    expect(wordStart("lecture-écriture", 10)).toBe(8);
+    const url = "https://exemple.fr/" + "a".repeat(80);
+    expect(wordStart(url, 70)).toBe(70);
   });
 });

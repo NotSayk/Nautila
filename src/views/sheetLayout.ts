@@ -381,3 +381,18 @@ export function blockCss(scope: string, styles: BlockStyle[]): string {
     .filter(Boolean)
     .join("\n");
 }
+
+/**
+ * Début du mot qui contient `offset` : une coupure entre deux feuilles ne tombe jamais au milieu d'un
+ * mot. Une ligne peut commencer au milieu d'un mot coupé par la césure automatique (texte justifié),
+ * mais à la coupure de feuille le trait d'union disparaîtrait : le mot passe donc entier sur la feuille
+ * suivante. Un mot plus long qu'une ligne (adresse, chemin…) peut, lui, être coupé.
+ */
+export function wordStart(text: string, offset: number, longest = 40) {
+  let start = offset;
+  while (start > 0 && !/[\s\u200b\-\u2010\u2013\u2014]/.test(text[start - 1])) {
+    if (offset - start >= longest) return offset;
+    start--;
+  }
+  return start;
+}

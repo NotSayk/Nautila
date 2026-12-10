@@ -40,6 +40,7 @@ import {
   type FlowFootnote,
   type PageSpec,
   type Pagination,
+  wordStart,
 } from "./sheetLayout";
 
 /** Taille d'une feuille A4 en pixels, selon l'orientation. */
@@ -136,7 +137,7 @@ function measureLines(outer: HTMLElement, scale: number, spacers: { top: number;
       const lineTop = glyphTop - (Number.isFinite(lh) && lh > glyphH ? (lh - glyphH) / 2 : 0);
       const natural = naturalOffset(lineTop + 0.5, spacers) - 0.5;
       if (found.some((l) => Math.abs(l.top - natural) < 3)) return;
-      const offset = i === 0 ? 0 : firstCharAtOrBelow(node, r.top, range);
+      const offset = wordStart(node.data, i === 0 ? 0 : firstCharAtOrBelow(node, r.top, range));
       if (offset >= node.length) return;
       found.push({ top: natural, at: { node, offset } });
     });
