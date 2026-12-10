@@ -1,7 +1,7 @@
 // Modifications ciblées d'une page (pagePatch.mjs) : découpage, comparaison bloc par bloc, remplacements.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyTextEdits, blockChanges, planPatch, splitUnits } from "../pagePatch.mjs";
+import { applyTextEdits, blockChanges, joinChunks, planPatch, splitUnits } from "../pagePatch.mjs";
 
 const chunks = [
   { id: "h", text: "# Titre" },
@@ -124,6 +124,29 @@ describe("pagePatch", () => {
     // Niveau de titre changé : un changement aussi.
     assert.deepEqual(planPatch(blocks, text.replace("####", "##")), [
       { remove: ["a"], after: null, markdown: "## Méthode" },
+    ]);
+  });
+
+  it("garde un commentaire collé au bloc suivant, sans ligne vide entre eux", () => {
+    const blocks = [
+      { id: "c", text: "<!-- réglage-futur: largeur 100% -->", glue: true },
+      { id: "t", text: "| A | B |\n| --- | --- |\n| x | y |" },
+      { id: "p", text: "Fin." },
+    ];
+    const text = joinChunks(blocks);
+    assert.equal(text, "<!-- réglage-futur: largeur 100% -->\n| A | B |\n| --- | --- |\n| x | y |\n\nFin.");
+    assert.deepEqual(planPatch(blocks, text), []);
+    // Autre bloc modifié : commentaire et tableau gardés.
+    assert.deepEqual(planPatch(blocks, text.replace("Fin.", "Fin revue.")), [
+      { remove: ["p"], after: "t", markdown: "Fin revue." },
+    ]);
+    // Tableau modifié : remplacé avec son commentaire, toujours collé.
+    assert.deepEqual(planPatch(blocks, text.replace("| x |", "| z |")), [
+      {
+        remove: ["c", "t"],
+        after: null,
+        markdown: "<!-- réglage-futur: largeur 100% -->\n| A | B |\n| --- | --- |\n| z | y |",
+      },
     ]);
   });
 });

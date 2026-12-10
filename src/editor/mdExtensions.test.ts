@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { blocksWithExtensions, splitExtensions, toMm, type LooseBlock } from "./mdExtensions";
+import {
+  blocksWithExtensions,
+  imageWidthPercent,
+  resolveComments,
+  settingLabel,
+  splitExtensions,
+  toMm,
+  type LooseBlock,
+} from "./mdExtensions";
 
 /** Analyseur Markdown très simple : un paragraphe par ligne, une image par `![alt](url)` (alt dans `name`, comme BlockNote). */
 const parse = (md: string): LooseBlock[] =>
@@ -53,11 +61,56 @@ describe("extensions Markdown de mise en page", () => {
     });
   });
 
-  it("laisse intacts les commentaires qui ne sont pas des extensions", () => {
-    const md = "<!-- coverage: 80% -->\n\nTexte <!-- note perso -->";
+  it("garde tels quels les commentaires qui ne sont pas des extensions", () => {
+    // Seul sur sa ligne : un bloc « comment » qui garde le texte exact ; dans une ligne : du Markdown.
+    expect(splitExtensions("<!-- coverage: 80% -->\n\nTexte <!-- note perso -->")).toEqual([
+      { kind: "block", block: { type: "comment", props: { text: " coverage: 80% " } } },
+      { kind: "md", text: "\nTexte <!-- note perso -->" },
+    ]);
+    // Sur plusieurs lignes.
+    expect(splitExtensions("<!-- à revoir :\n  le chiffre 3\n-->\nSuite")).toEqual([
+      { kind: "block", block: { type: "comment", props: { text: " à revoir :\n  le chiffre 3\n", glue: true } } },
+      { kind: "md", text: "Suite" },
+    ]);
+    // Dans une liste ou un bloc de code : laissé au Markdown.
+    expect(splitExtensions("- point\n  <!-- note -->").every((p) => p.kind === "md")).toBe(true);
+    expect(splitExtensions("```\n<!-- code -->\n```").every((p) => p.kind === "md")).toBe(true);
+  });
+
+  it("ne colle jamais un tableau au commentaire ou au paragraphe qui le précède", () => {
+    // Un commentaire inconnu juste avant un tableau : le tableau reste un tableau.
+    const md = "<!-- truc: largeur 100% -->\n| A | B |\n| --- | --- |\n| x | y |";
     const pieces = splitExtensions(md);
-    expect(pieces.every((p) => p.kind === "md")).toBe(true);
-    expect(pieces.map((p) => (p.kind === "md" ? p.text : "")).join("")).toContain("coverage");
+    expect(pieces[0]).toEqual({ kind: "block", block: { type: "comment", props: { text: " truc: largeur 100% ", glue: true } } });
+    expect(pieces[1]).toEqual({ kind: "md", text: "| A | B |\n| --- | --- |\n| x | y |" });
+    // Un paragraphe collé à l'en-tête d'un tableau : une ligne vide entre les deux.
+    expect(splitExtensions("Texte\n| A | B |\n|---|---|\n| x | y |")).toEqual([
+      { kind: "md", text: "Texte\n\n| A | B |\n|---|---|\n| x | y |" },
+    ]);
+    // Un tableau directif reste un tableau, avec ses réglages.
+    const [table] = blocksWithExtensions("<!-- tableau: largeur 100% -->\n| A | B |\n| --- | --- |", parse, 600);
+    expect(table).toMatchObject({ type: "table", props: { tableWidth: 100 } });
+  });
+
+  it("applique à l'export les commentaires gardés qu'il reconnaît", () => {
+    const blocks = resolveComments(
+      [
+        { id: "c1", type: "comment", props: { text: " sommaire: niveaux 1-2 " } },
+        { id: "c2", type: "comment", props: { text: " image: largeur 50%, flottante " } },
+        { id: "i", type: "image", props: { url: "a.png" } },
+        { id: "c3", type: "comment", props: { text: " note perso " } },
+        { id: "p", type: "paragraph", props: {} },
+      ],
+      600,
+    );
+    expect(blocks.map((b) => [b.id, b.type])).toEqual([
+      ["c1", "toc"],
+      ["i", "image"],
+      ["c3", "comment"],
+      ["p", "paragraph"],
+    ]);
+    expect(blocks[0].props).toEqual({ minLevel: 1, maxLevel: 2 });
+    expect(blocks[1].props).toMatchObject({ previewWidth: 300, relWidth: 50, defer: true });
   });
 
   it("produit sommaire, saut de page, espace et section", () => {
@@ -141,5 +194,36 @@ describe("extensions Markdown de mise en page", () => {
     expect(b.props).toMatchObject({ fit: 50 });
     expect(c.props).toMatchObject({ defer: true });
     expect(c.props?.fit).toBeUndefined();
+  });
+
+  it("garde une largeur d'image en % tant que l'image n'est pas redimensionnée", () => {
+    const md = "<!-- image: largeur 100% -->\n![](https://exemple.fr/a.png)\n\n<!-- image: largeur 8cm -->\n![](https://exemple.fr/b.png)";
+    const [a, b] = blocksWithExtensions(md, parse, 600);
+    expect(a.props).toMatchObject({ previewWidth: 600, relWidth: 100, relWidthPx: 600 });
+    expect(imageWidthPercent(a.props)).toBe(100);
+    expect(b.props).toMatchObject({ relWidth: 0, relWidthPx: 0 });
+    expect(imageWidthPercent(b.props)).toBeNull();
+    // Redimensionnée à la main dans l'éditeur : la largeur en pixels l'emporte.
+    expect(imageWidthPercent({ ...a.props, previewWidth: 420 })).toBeNull();
+  });
+
+  it("décrit les réglages d'un bloc pour l'éditeur", () => {
+    const words = {
+      levels: "Niveaux {a}–{b}",
+      tableWidth: "Largeur {n} %",
+      columns: "colonnes {list} %",
+      imageWidth: "{n} %",
+      fit: "ajuster {n} %",
+      defer: "flottante",
+      noToc: "hors sommaire",
+    };
+    expect(settingLabel("toc", { minLevel: 1, maxLevel: 2 }, words)).toBe("Niveaux 1–2");
+    expect(settingLabel("toc", {}, words)).toBe("");
+    expect(settingLabel("heading", { tocExclude: true }, words)).toBe("hors sommaire");
+    expect(settingLabel("table", { tableWidth: 100 }, words, [300, 90, 210])).toBe("Largeur 100 % · colonnes 50 / 15 / 35 %");
+    expect(settingLabel("table", { tableWidth: 0 }, words, [300, 90])).toBe("");
+    expect(settingLabel("image", { previewWidth: 600, relWidth: 100, relWidthPx: 600, fit: 70, defer: true }, words)).toBe(
+      "100 % · ajuster 70 % · flottante",
+    );
   });
 });

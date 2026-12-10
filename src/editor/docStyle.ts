@@ -300,17 +300,46 @@ export function readDocStyle(doc: Y.Doc | null): DocStyle {
   return doc ? cleanDocStyle(docStyleMap(doc).toJSON()) : {};
 }
 
-/** Remplace le style du document (les marges vont aux réglages de feuille, voir writeDocStylePatch). */
-export function writeDocStyle(doc: Y.Doc, style: DocStyle) {
-  const clean = cleanDocStyle(style);
+/**
+ * Style enregistré dans le document, tel quel : avec les clés et valeurs que cette version ne connaît
+ * pas (écrites par une version plus récente, ou par le serveur), que `readDocStyle` laisse de côté.
+ */
+export function storedDocStyle(doc: Y.Doc): Record<string, unknown> {
+  return obj(docStyleMap(doc).toJSON()) ?? {};
+}
+
+/**
+ * Remplace le style du document (les marges vont aux réglages de feuille). Les valeurs sont écrites
+ * telles quelles : une clé ou une valeur inconnue de cette version est gardée, jamais retirée ni
+ * transformée (le rendu, lui, ne lit que les valeurs reconnues : voir readDocStyle).
+ */
+export function writeDocStyle(doc: Y.Doc, style: DocStyle | Record<string, unknown>) {
   const map = docStyleMap(doc);
+  const next = style as Record<string, unknown>;
   doc.transact(() => {
-    for (const key of [...map.keys()]) if (!(key in clean)) map.delete(key);
-    for (const [k, v] of Object.entries(clean)) {
-      if (k === "margins") continue;
+    for (const key of [...map.keys()]) if (!(key in next) || next[key] === undefined) map.delete(key);
+    for (const [k, v] of Object.entries(next)) {
+      if (k === "margins" || v === undefined) continue;
       if (JSON.stringify(map.get(k)) !== JSON.stringify(v)) map.set(k, v);
     }
   });
+}
+
+/** Fusionne `patch` dans un style tel quel (null retire une valeur), sans rien retirer d'inconnu. */
+function mergeStored(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const out = structuredClone(base);
+  const merge = (target: Record<string, unknown>, src: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(src)) {
+      if (v === null || v === undefined) delete target[k];
+      else if (obj(v)) {
+        if (!obj(target[k])) target[k] = {};
+        merge(target[k] as Record<string, unknown>, v as Record<string, unknown>);
+        if (!Object.keys(target[k] as object).length) delete target[k];
+      } else target[k] = structuredClone(v);
+    }
+  };
+  merge(out, patch);
+  return out;
 }
 
 /** Style suivi en direct (autre appareil, IA, annulation). */
@@ -393,7 +422,7 @@ const EDITOR: Targets = {
   quote: ['.bn-editor .bn-block-content[data-content-type="quote"] blockquote'],
   toc: [".bn-editor .toc button"],
   tocEntries: [".bn-editor .toc:not([data-levels]) button"],
-  autoTables: [".bn-editor table"],
+  autoTables: ['.bn-editor [data-content-type="table"]:not([data-table-width]) table'],
   band: [".sheet-band"],
   coverTitle: [".bn-editor .nt-cover-title"],
 };
@@ -575,11 +604,13 @@ export function docStyleCss(style: DocStyle, target: "editor" | "export", scope:
   }
   if (tb.header === "bold") rule(T.headCells, ["font-weight: 700", "background: none"]);
   else if (tb.header === "shaded")
-    rule(T.headCells, ["font-weight: 700", `background: ${tint(accent ?? tb.borderColor ?? "#787774", 0.1)}`]);
+    // Gris très clair des en-têtes de tableau habituels (thème nautila), quelle que soit la couleur d'accent.
+    rule(T.headCells, ["font-weight: 700", `background: ${target === "editor" ? "var(--color-panel, #f7f7f5)" : "#f7f7f5"}`]);
   else if (tb.header === "plain") rule(T.headCells, ["font-weight: inherit", "background: none"]);
   if (tb.stripes) rule(T.stripeRows, [`background: ${tint(tb.borderColor ?? "#787774", 0.08)}`]);
   if (tb.header || tb.stripes) rule(T.cells, ["-webkit-print-color-adjust: exact", "print-color-adjust: exact"]);
-  if (tb.width === "full") rule(T.autoTables, ["width: 100%"]);
+  // (BlockNote impose « width: auto !important » aux tableaux de l'éditeur)
+  if (tb.width === "full") rule(T.autoTables, [target === "editor" ? "width: 100% !important" : "width: 100%"]);
 
   // Sommaire : niveaux retenus par défaut (un sommaire qui choisit ses niveaux garde les siens).
   const depth = s.toc?.depth;
@@ -635,7 +666,8 @@ export const DOC_STYLE_FONTS = Object.fromEntries(
 
 /** Modification du style : thème, valeurs à fusionner (null : tout revient au thème), premier numéro de page. */
 export type DocStyleChange = {
-  theme?: DocTheme | null;
+  /** Thème (un nom inconnu de cette version, venu d'une version plus récente, est gardé tel quel). */
+  theme?: DocTheme | string | null;
   style?: Record<string, unknown> | null;
 };
 
@@ -646,8 +678,9 @@ export type DocStyleChange = {
  */
 export function applyDocStyleChange(doc: Y.Doc, change: DocStyleChange) {
   doc.transact(() => {
-    const current = readDocStyle(doc);
-    let next: DocStyle = change.style === null ? {} : { ...current };
+    // Style tel qu'enregistré : ce que cette version ne connaît pas reste en place.
+    const current = storedDocStyle(doc);
+    let next: Record<string, unknown> = change.style === null ? {} : { ...current };
     delete next.theme;
     const patch = change.style ? { ...change.style } : null;
     const sheet = sheetMap(doc);
@@ -664,7 +697,7 @@ export function applyDocStyleChange(doc: Y.Doc, change: DocStyleChange) {
         else if (patch.margins === null) sheet.delete("margins");
         delete patch.margins;
       }
-      next = mergeDocStyle(next, patch);
+      next = mergeStored(next, patch);
     }
     const theme = change.theme === undefined ? current.theme : (change.theme ?? undefined);
     writeDocStyle(doc, { ...next, ...(theme ? { theme } : {}) });

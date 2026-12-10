@@ -24,7 +24,7 @@ export type PendingEdit = {
   /** Format demandé (null : page libre) ; absent : inchangé. */
   layout?: PageLayout | null;
   /** Thème du style du document (null : celui de l'application). */
-  theme?: DocTheme | null;
+  theme?: DocTheme | string | null;
   /** Valeurs du style du document à fusionner (null : toutes retirées). Voir editor/docStyle.ts. */
   style?: Record<string, unknown> | null;
 };
@@ -44,7 +44,9 @@ function cleanEdit(raw: unknown): PendingEdit | null {
   const patch = cleanPatch(r.patch);
   if (patch) edit.patch = patch;
   if (r.layout === null || pageLayout(r.layout)) edit.layout = pageLayout(r.layout);
-  if (r.theme === null || DOC_THEMES.includes(r.theme as DocTheme)) edit.theme = r.theme as DocTheme | null;
+  // (un thème inconnu de cette version, ajouté depuis, est gardé : le rendu prend alors le thème habituel)
+  if (r.theme === null || DOC_THEMES.includes(r.theme as DocTheme) || (typeof r.theme === "string" && /^[a-z0-9-]{1,40}$/.test(r.theme)))
+    edit.theme = r.theme as DocTheme | null;
   if (r.style === null || (r.style && typeof r.style === "object" && !Array.isArray(r.style)))
     edit.style = r.style as Record<string, unknown> | null;
   return edit;

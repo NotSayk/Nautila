@@ -168,3 +168,23 @@ export const Spacer = createReactBlockSpec(
     },
   },
 );
+
+/**
+ * Commentaire Markdown gardé tel quel (<!-- … --> qui n'est pas une extension connue : faute de frappe,
+ * extension d'une version plus récente, note) : read_page le rend à l'identique, l'impression l'ignore
+ * (ou l'applique, si l'export le reconnaît : voir resolveComments dans mdExtensions.ts).
+ */
+export const CommentBlock = createReactBlockSpec(
+  { type: "comment", propSchema: { text: { default: "" }, glue: { default: false } }, content: "none" },
+  {
+    render: ({ block }) => {
+      const t = useT();
+      return (
+        <div className="nt-comment" contentEditable={false} title={t("commentHint")}>
+          {`<!--${block.props.text}-->`}
+        </div>
+      );
+    },
+    toExternalHTML: () => <p />,
+  },
+);

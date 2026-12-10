@@ -23,7 +23,7 @@ import { EmojiPicker } from "../views/EmojiPicker";
 import { DatabaseView } from "../views/database/DatabaseView";
 import { Bibliography, Cite, SyncedBlock } from "./extras";
 import { AudioNote, PdfBlock, Sketch } from "./media";
-import { CoverPage, Spacer } from "./layoutBlocks";
+import { CommentBlock, CoverPage, Spacer } from "./layoutBlocks";
 import { Footnote, PageBreak, SectionBreak } from "./pageFlow";
 import { tocRange } from "./mdExtensions";
 import { FontSizeStyle, FontStyle } from "./textStyles";
@@ -218,6 +218,9 @@ const imagePropSchema = {
   float: { default: "" },
   fit: { default: 0 },
   defer: { default: false },
+  // Largeur donnée en % du texte, et la largeur (px) qu'elle donnait alors : voir imageWidthPercent.
+  relWidth: { default: 0 },
+  relWidthPx: { default: 0 },
 } as const;
 /* eslint-disable @typescript-eslint/no-explicit-any -- les fonctions de BlockNote sont typées pour son image d'origine */
 const ImageBlock = createBlockSpec(
@@ -482,6 +485,7 @@ export const schema = withMultiColumn(
       sectionBreak: SectionBreak(),
       coverPage: CoverPage(),
       spacer: Spacer(),
+      comment: CommentBlock(),
     },
     styleSpecs: {
       ...defaultStyleSpecs,

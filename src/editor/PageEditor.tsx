@@ -61,6 +61,7 @@ import { mathInput } from "./mathInput";
 import { lastTextBlock } from "./parse";
 import { knownLanguages, markdownBlocks } from "./markdownBlocks";
 import { applyDocStyleChange } from "./docStyle";
+import { layoutSettings } from "./layoutSettings";
 import { resolveFileUrl, saveFile, watchSharedFiles } from "../data/files";
 import { createPage, getPageDoc, savePageContent } from "../data/pages";
 import { pendingBlocks, pendingHtml, pendingMarkdown } from "../data/templates";
@@ -326,7 +327,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
         ...(lang === "fr" ? fr : en),
         multi_column: columnLocales[lang],
       },
-      extensions: [syntaxHighlighter, mathInput, pageBreakShortcut, sheetSpacers, undoRevive],
+      extensions: [syntaxHighlighter, mathInput, pageBreakShortcut, sheetSpacers, undoRevive, layoutSettings(lang)],
       dropCursor: multiColumnDropCursor,
       uploadFile: async (file: File) => {
         try {

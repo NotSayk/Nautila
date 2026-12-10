@@ -10,7 +10,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import * as Y from "yjs";
-import { applyTextEdits, blockChanges, planPatch } from "./pagePatch.mjs";
+import { applyTextEdits, blockChanges, joinChunks, planPatch } from "./pagePatch.mjs";
 import {
   DOC_FONTS,
   MARKDOWN_EXTENSIONS,
@@ -1357,8 +1357,17 @@ function docChunks(doc, imageRef = defaultImageRef) {
         const width = Number(attr(node, "previewWidth"));
         const a = ALIGN_WORDS[attr(node, "textAlignment")];
         const fit = Number(attr(node, "fit"));
+        // Largeur donnée en % : gardée en % tant que l'image n'a pas été redimensionnée (même largeur
+        // en pixels qu'alors), comme imageWidthPercent dans src/editor/mdExtensions.ts.
+        const percent = Number(attr(node, "relWidth"));
+        const inPercent =
+          percent > 0 && Math.round(width) === Math.round(Number(attr(node, "relWidthPx"))) ? percent : 0;
         const opts = [
-          Number.isFinite(width) && width > 0 ? `largeur ${Math.round(width)}px` : "",
+          inPercent
+            ? `largeur ${Math.round(inPercent * 100) / 100}%`
+            : Number.isFinite(width) && width > 0
+              ? `largeur ${Math.round(width)}px`
+              : "",
           a ?? "",
           Number.isFinite(fit) && fit > 0 ? `ajuster ${Math.round(fit)}%` : "",
           yes(attr(node, "defer")) ? "flottante" : "",
@@ -1416,6 +1425,9 @@ function docChunks(doc, imageRef = defaultImageRef) {
       }
       case "figures":
         return "<!-- table des figures -->";
+      case "comment":
+        // Commentaire que l'application n'a pas reconnu : rendu tel quel (voir mdExtensions.ts).
+        return `<!--${String(attr(node, "text") ?? "").replace(/-->/g, "-- >")}-->`;
       default:
         return text ? `${indent}${text}` : "";
     }
@@ -1448,7 +1460,15 @@ function docChunks(doc, imageRef = defaultImageRef) {
       }
       out = [];
       walk({ toArray: () => [child] }, 0);
-      if (out.length) chunks.push({ id: child.getAttribute("id") ?? null, text: out.join("\n\n") });
+      if (!out.length) continue;
+      const chunk = { id: child.getAttribute("id") ?? null, text: out.join("\n\n") };
+      // Commentaire écrit collé à la ligne suivante : rendu de même, sans ligne vide.
+      const content = child.toArray()[0];
+      if (content instanceof Y.XmlElement && String(content.nodeName).toLowerCase() === "comment") {
+        const glue = content.getAttribute("glue");
+        if (glue === true || glue === "true") chunk.glue = true;
+      }
+      chunks.push(chunk);
     }
   };
   top(doc.getXmlFragment("doc"));
@@ -1456,10 +1476,7 @@ function docChunks(doc, imageRef = defaultImageRef) {
 }
 
 /** Texte Markdown d'un document (voir docChunks). */
-const docMarkdown = (doc, imageRef) =>
-  docChunks(doc, imageRef)
-    .map((c) => c.text)
-    .join("\n\n");
+const docMarkdown = (doc, imageRef) => joinChunks(docChunks(doc, imageRef));
 
 /**
  * Adresse d'une image dans le Markdown, sans compte pour enregistrer les images intégrées : les

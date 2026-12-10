@@ -46,6 +46,14 @@ export function splitUnits(text) {
   return units;
 }
 
+/**
+ * Texte d'une page à partir de ses blocs : séparés par une ligne vide, sauf après un bloc collé au
+ * suivant (`glue` : commentaire écrit juste au-dessus d'une ligne, sans ligne vide).
+ */
+export function joinChunks(chunks) {
+  return chunks.map((c, i) => (i && chunks[i - 1].glue ? "\n" : i ? "\n\n" : "") + c.text).join("");
+}
+
 /** Plus longue sous-suite commune de deux listes de textes : paires d'indices, dans l'ordre. */
 function commonPairs(a, b) {
   // Début et fin identiques d'abord : la comparaison complète ne porte que sur ce qui change.
@@ -86,28 +94,43 @@ function commonPairs(a, b) {
  * Liste vide : rien ne change.
  */
 export function planPatch(chunks, newText) {
+  // Unités des blocs ; un bloc collé au suivant (`glue`, voir joinChunks) partage avec lui l'unité
+  // qui les joint, comme dans le texte.
   const oldUnits = [];
-  const owner = [];
+  const owners = [];
   chunks.forEach((chunk, c) => {
-    for (const unit of splitUnits(chunk.text)) {
-      oldUnits.push(unit);
-      owner.push(c);
-    }
+    splitUnits(chunk.text).forEach((unit, k) => {
+      if (k === 0 && c > 0 && chunks[c - 1].glue && owners.at(-1)?.includes(c - 1)) {
+        oldUnits[oldUnits.length - 1] += `\n${unit}`;
+        owners.at(-1).push(c);
+      } else {
+        oldUnits.push(unit);
+        owners.push([c]);
+      }
+    });
   });
   const newUnits = splitUnits(newText);
   const matchOf = new Map(commonPairs(oldUnits, newUnits));
 
   // Bloc gardé : toutes ses unités retrouvées, à la suite, dans le nouveau texte.
-  const kept = [];
-  let u = 0;
+  let kept = [];
   chunks.forEach((chunk, c) => {
-    const first = u;
-    while (u < owner.length && owner[u] === c) u++;
     const mapped = [];
-    for (let k = first; k < u; k++) mapped.push(matchOf.get(k));
+    owners.forEach((list, k) => list.includes(c) && mapped.push(matchOf.get(k)));
     if (mapped.length && mapped.every((j, k) => j !== undefined && j === mapped[0] + k))
       kept.push({ index: c, from: mapped[0], to: mapped[mapped.length - 1] + 1 });
   });
+  // Des blocs qui partagent une unité sont gardés ensemble, ou remplacés ensemble.
+  for (let again = true; again; ) {
+    again = false;
+    const isKept = new Set(kept.map((k) => k.index));
+    for (const list of owners)
+      if (list.length > 1 && list.some((c) => isKept.has(c)) && list.some((c) => !isKept.has(c))) {
+        kept = kept.filter((k) => !list.includes(k.index));
+        again = true;
+        break;
+      }
+  }
 
   const ops = [];
   let previous = null;

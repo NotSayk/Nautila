@@ -20,7 +20,11 @@
  *   <!-- table des figures -->                    liste des images légendées
  *   <!-- nouvelle section : paysage, 2 colonnes --> saut de section
  *
- * Les mots-clés existent en français et en anglais. Ce qui n'est pas reconnu reste du Markdown.
+ * Les mots-clés existent en français et en anglais. Un commentaire seul sur sa ligne qui n'est pas
+ * reconnu (faute de frappe, extension d'une version plus récente, note personnelle) devient un bloc
+ * « comment » qui le garde tel quel : il est rendu à l'identique par read_page et n'est jamais collé au
+ * bloc qui le suit (un tableau juste après un commentaire inconnu serait sinon lu comme un paragraphe).
+ * Voir aussi `resolveComments`, qui applique à l'export ceux que cette version reconnaît.
  */
 
 export type Align = "left" | "center" | "right" | "justify";
@@ -32,7 +36,9 @@ export type ExtBlock =
   | { type: "figures" }
   | { type: "spacer"; props: { height: number } }
   | { type: "sectionBreak"; props: { orientation: "" | "portrait" | "landscape"; columns: 1 | 2 } }
-  | { type: "coverPage"; props: Record<string, string> };
+  | { type: "coverPage"; props: Record<string, string> }
+  /** Commentaire non reconnu, gardé tel quel (`text` : ce qu'il y a entre « <!-- » et « --> »). */
+  | { type: "comment"; props: { text: string; glue?: boolean } };
 
 /** Options du sommaire : niveaux retenus (de minLevel à maxLevel), titre affiché au-dessus. */
 export type TocOptions = { minLevel?: number; maxLevel?: number; title?: string };
@@ -296,6 +302,9 @@ function directive(inner: string, hasEnd: () => boolean): Piece | null {
 }
 
 const LATEX_BREAK = /^\s*\\(?:newpage|pagebreak|clearpage)\s*$/;
+/** Ligne d'un tableau Markdown, et ligne de séparation sous son en-tête. */
+const TABLE_ROW = /^\s{0,3}\|.*\|\s*$/;
+const TABLE_DELIMITER = /^\s{0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
 const TOC_LINE = /^\s*\[(?:sommaire|toc|table des matières|\[_toc_\])\]\s*$/i;
 const COVER_START = /^\s*<!--\s*(page de garde|cover ?page|title ?page|cover)(?=\s|:|-->|$)\s*:?\s*(.*)$/i;
 
@@ -303,6 +312,12 @@ const COVER_START = /^\s*<!--\s*(page de garde|cover ?page|title ?page|cover)(?=
  * Découpe un Markdown en morceaux : texte Markdown ordinaire, blocs des extensions et réglages du
  * bloc suivant. Les blocs de code sont laissés tels quels.
  */
+/** Commentaire gardé tel quel ; `glue` : écrit juste au-dessus de la ligne suivante, sans ligne vide. */
+const commentBlock = (text: string, next: string | undefined): ExtBlock => ({
+  type: "comment",
+  props: next?.trim() ? { text, glue: true } : { text },
+});
+
 export function splitExtensions(markdown: string): Piece[] {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const pieces: Piece[] = [];
@@ -365,6 +380,29 @@ export function splitExtensions(markdown: string): Piece[] {
       pieces.push(piece);
       continue;
     }
+    // Commentaire non reconnu, en début de ligne (pas dans une liste) : gardé tel quel, à part.
+    if (comment && /^<!--/.test(line)) {
+      flush();
+      pieces.push({ kind: "block", block: commentBlock(comment[1], lines[i + 1]) });
+      continue;
+    }
+    if (/^<!--/.test(line) && !line.includes("-->")) {
+      let j = i;
+      while (j + 1 < lines.length && !lines[j].includes("-->")) j++;
+      const end = lines[j].indexOf("-->");
+      if (end >= 0 && !lines[j].slice(end + 3).trim()) {
+        flush();
+        const text = [line.slice(4), ...lines.slice(i + 1, j), lines[j].slice(0, end)].join("\n");
+        pieces.push({ kind: "block", block: commentBlock(text, lines[j + 1]) });
+        i = j;
+        continue;
+      }
+    }
+    // En-tête de tableau collé à un paragraphe : une ligne vide avant, pour qu'il reste un tableau.
+    if (TABLE_ROW.test(line) && TABLE_DELIMITER.test(lines[i + 1] ?? "")) {
+      const prev = buffer[buffer.length - 1];
+      if (prev !== undefined && prev.trim() && !TABLE_ROW.test(prev)) buffer.push("");
+    }
     buffer.push(line);
   }
   flush();
@@ -395,6 +433,15 @@ function applyAttrs(block: LooseBlock, attrs: BlockAttrs, contentWidth: number) 
     const w = attrs.width;
     const px = w.unit === "%" ? (contentWidth * w.value) / 100 : w.unit === "mm" ? (w.value * 96) / 25.4 : w.value;
     props.previewWidth = Math.max(16, Math.min(Math.round(contentWidth), Math.round(px)));
+    // Largeur en % gardée telle quelle, avec la largeur en pixels qui lui correspondait : une image
+    // redimensionnée à la main ensuite (autre largeur) n'est plus « en % », voir imageWidthPercent.
+    if (w.unit === "%") {
+      props.relWidth = w.value;
+      props.relWidthPx = props.previewWidth;
+    } else {
+      props.relWidth = 0;
+      props.relWidthPx = 0;
+    }
   }
   if (block.type === "image") {
     if (attrs.fit) props.fit = attrs.fit;
@@ -414,6 +461,16 @@ function applyAttrs(block: LooseBlock, attrs: BlockAttrs, contentWidth: number) 
     }
   }
   block.props = props;
+}
+
+/**
+ * Largeur d'une image en % du texte, si elle a été donnée ainsi (<!-- image: largeur 60% -->) et que
+ * l'image n'a pas été redimensionnée depuis ; null sinon (sa largeur est alors `previewWidth`, en px).
+ */
+export function imageWidthPercent(props: Record<string, unknown> | undefined): number | null {
+  const pct = Number(props?.relWidth);
+  if (!(pct > 0)) return null;
+  return Math.round(Number(props?.previewWidth)) === Math.round(Number(props?.relWidthPx)) ? pct : null;
 }
 
 /** Image seule dans un paragraphe : son texte alternatif (ou son titre) devient la légende. */
@@ -463,4 +520,90 @@ export function blocksWithExtensions(
     } else range = null;
   }
   return out;
+}
+
+/**
+ * Applique, pour l'export, les commentaires gardés tels quels (blocs « comment ») que cette version
+ * reconnaît : un bloc d'extension prend leur place, des réglages vont au bloc suivant. Une page
+ * enregistrée par une version plus ancienne de l'application, qui ne connaissait pas une extension,
+ * l'a gardée en commentaire : elle compte ainsi quand même au PDF.
+ */
+export function resolveComments<T extends LooseBlock & { id?: string }>(blocks: T[], contentWidth = 673): T[] {
+  const out: T[] = [];
+  let next: BlockAttrs | null = null;
+  for (const b of blocks) {
+    let block = b.children?.length ? { ...b, children: resolveComments(b.children as T[], contentWidth) } : b;
+    if (block.type === "comment") {
+      const pieces = splitExtensions(`<!--${String(block.props?.text ?? "")}-->`);
+      const piece = pieces.length === 1 ? pieces[0] : undefined;
+      if (piece?.kind === "block" && piece.block.type !== "comment") {
+        const ext = piece.block;
+        out.push({ id: block.id, type: ext.type, ...("props" in ext ? { props: { ...ext.props } } : {}) } as T);
+        continue;
+      }
+      if (piece?.kind === "attrs" && !piece.range) {
+        next = { ...(next ?? {}), ...piece.attrs };
+        continue;
+      }
+      out.push(block);
+      continue;
+    }
+    if (next) {
+      block = { ...block, props: { ...(block.props ?? {}) } };
+      applyAttrs(block, next, contentWidth);
+      next = null;
+    }
+    out.push(block);
+  }
+  return out;
+}
+
+/** Mots des étiquettes de réglages (`{n}`, `{a}`, `{b}`, `{list}` remplacés). */
+export type SettingWords = {
+  levels: string;
+  tableWidth: string;
+  columns: string;
+  imageWidth: string;
+  fit: string;
+  defer: string;
+  noToc: string;
+};
+
+const fill = (template: string, values: Record<string, string | number>) =>
+  template.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k] ?? ""));
+
+/**
+ * Réglages de mise en page d'un bloc, en clair pour l'éditeur (« Largeur 100 % · colonnes 50 / 15 / 35 % »,
+ * « ajuster 70 % · flottante », « Niveaux 1–2 », « hors sommaire ») ; "" s'il n'en a pas.
+ * `colwidths` : largeurs (px) des colonnes d'un tableau, si toutes sont connues.
+ */
+export function settingLabel(
+  type: string,
+  props: Record<string, unknown>,
+  words: SettingWords,
+  colwidths?: number[],
+): string {
+  const parts: string[] = [];
+  if (type === "toc") {
+    const range = tocRange(props);
+    if (range) parts.push(fill(words.levels, { a: range.min, b: range.max }));
+  } else if (type === "heading") {
+    if (props.tocExclude === true) parts.push(words.noToc);
+  } else if (type === "table") {
+    const width = Number(props.tableWidth);
+    if (width > 0) {
+      parts.push(fill(words.tableWidth, { n: Math.round(width) }));
+      if (colwidths?.length && colwidths.every((w) => w > 0)) {
+        const total = colwidths.reduce((a, b) => a + b, 0);
+        parts.push(fill(words.columns, { list: colwidths.map((w) => Math.round((w / total) * 100)).join(" / ") }));
+      }
+    }
+  } else if (type === "image") {
+    const percent = imageWidthPercent(props);
+    if (percent) parts.push(fill(words.imageWidth, { n: Math.round(percent) }));
+    const fit = Number(props.fit);
+    if (fit > 0) parts.push(fill(words.fit, { n: Math.round(fit) }));
+    if (props.defer === true) parts.push(words.defer);
+  }
+  return parts.join(" · ");
 }

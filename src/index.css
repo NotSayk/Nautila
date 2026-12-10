@@ -1380,3 +1380,42 @@ body.resizing-sidebar {
     display: none;
   }
 }
+
+/* Réglages de mise en page d'un bloc (voir editor/layoutSettings.ts) : étiquette discrète, hors du flux
+   (la mise en page des feuilles ne bouge pas), jamais imprimée (l'export ne passe pas par l'éditeur). */
+.bn-editor [data-nt-setting] {
+  position: relative;
+}
+.bn-editor [data-nt-setting]::after {
+  content: attr(data-nt-setting);
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--color-bg, #fff);
+  box-shadow: 0 0 0 1px var(--color-line, #e3e2e0);
+  color: var(--color-ink-faint, #9b9a97);
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  font-style: normal;
+  line-height: 18px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0.85;
+}
+/* Commentaire Markdown gardé tel quel (voir CommentBlock). */
+.nt-comment {
+  width: 100%;
+  overflow: hidden;
+  color: var(--color-ink-faint, #9b9a97);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

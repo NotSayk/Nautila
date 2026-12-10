@@ -11,6 +11,7 @@ import {
   applyDocStyleChange,
   cleanDocStyle,
   docContentWidth,
+  docStyleMap,
   docStyleBands,
   docStyleCss,
   isDefaultDocStyle,
@@ -117,6 +118,48 @@ describe("style du document", () => {
     expect(readDocStyle(doc).footer?.center).toBe("page {page}");
     applyDocStyleChange(doc, { theme: null, style: null });
     expect(readDocStyle(doc)).toEqual({});
+  });
+
+  it("garde tel quel ce qu'il ne connaît pas en modifiant le style", () => {
+    const doc = new Y.Doc();
+    const stored = {
+      toc: { depth: 2 },
+      table: { width: "full", borders: "all", header: "shaded", futur: { a: 1 } },
+      headings: { h1: { pageBreakBefore: "always", couleur: "#123456" } },
+      cleInconnue: [1, "deux"],
+      fontSize: 99,
+    };
+    docStyleMap(doc).set("theme", "theme-a-venir");
+    for (const [k, v] of Object.entries(stored)) docStyleMap(doc).set(k, v);
+    // Une modification d'une autre clé ne touche pas au reste, même invalide pour cette version.
+    applyDocStyleChange(doc, { style: { lineHeight: 1.5, table: { stripes: true } } });
+    expect(docStyleMap(doc).toJSON()).toEqual({
+      ...stored,
+      theme: "theme-a-venir",
+      lineHeight: 1.5,
+      table: { ...stored.table, stripes: true },
+    });
+    // null retire une clé, même inconnue.
+    applyDocStyleChange(doc, { style: { cleInconnue: null } as never });
+    expect(docStyleMap(doc).get("cleInconnue")).toBeUndefined();
+    expect(docStyleMap(doc).get("theme")).toBe("theme-a-venir");
+    // La lecture, elle, ne retient que ce que cette version sait appliquer.
+    expect(readDocStyle(doc).table).toEqual({ width: "full", borders: "all", header: "shaded", stripes: true });
+  });
+
+  it("teinte l'en-tête « shaded » du gris des tableaux, quelle que soit la couleur d'accent", () => {
+    for (const accentColor of ["#c0392b", "#2266aa"]) {
+      const style = cleanDocStyle({ accentColor, table: { header: "shaded" } });
+      expect(docStyleCss(style, "export", "S")).toMatch(/tr:first-child > :is\(td, th\) \{[^}]*background: #f7f7f5/);
+      expect(docStyleCss(style, "editor", "S")).toContain("background: var(--color-panel, #f7f7f5)");
+    }
+  });
+
+  it("met les tableaux pleine largeur à la largeur du texte dans l'éditeur aussi", () => {
+    // (BlockNote leur impose « width: auto !important »)
+    expect(docStyleCss(cleanDocStyle({ table: { width: "full" } }), "editor", "S")).toContain(
+      'S .bn-editor [data-content-type="table"]:not([data-table-width]) table { width: 100% !important; }',
+    );
   });
 
   it("calcule la largeur du texte d'une feuille (images en pourcentage)", () => {

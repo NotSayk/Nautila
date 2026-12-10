@@ -7,7 +7,7 @@
   "description": "Serveur de synchronisation de Nautila",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node --test tests/api.node-test.mjs tests/security.node-test.mjs tests/pagePatch.node-test.mjs tests/mcpPages.node-test.mjs tests/render.node-test.mjs"
+    "test": "node --test tests/api.node-test.mjs tests/security.node-test.mjs tests/pagePatch.node-test.mjs tests/mcpPages.node-test.mjs tests/render.node-test.mjs tests/editor.node-test.mjs"
   },
   "engines": {
     "node": ">=22.13"

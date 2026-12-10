@@ -415,6 +415,40 @@ describe("renderPageHtml", () => {
     expect(body.match(/data-(fit|defer)/g)).toHaveLength(2);
   });
 
+  it("garde en % la largeur d'une image donnée en %", () => {
+    const img = (id: string, props: Record<string, unknown>): ExportBlock => ({
+      id,
+      type: "image",
+      props: { url: "https://exemple.fr/a.png", ...props },
+    });
+    const body = renderBlocksHtml(
+      [
+        img("pct", { previewWidth: 673, relWidth: 100, relWidthPx: 673 }),
+        img("px", { previewWidth: 300 }),
+        img("moved", { previewWidth: 420, relWidth: 100, relWidthPx: 673 }),
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body).toContain("width:100%");
+    expect(body).toContain("width:300px");
+    expect(body).toContain("width:420px");
+  });
+
+  it("applique les commentaires gardés qu'il reconnaît et n'imprime pas les autres", () => {
+    const body = renderBlocksHtml(
+      [
+        { id: "c1", type: "comment", props: { text: " image: largeur 50% " } },
+        { id: "i", type: "image", props: { url: "https://exemple.fr/a.png" } },
+        { id: "c2", type: "comment", props: { text: " note perso " } },
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body).toContain("width:50%");
+    expect(body).not.toContain("note perso");
+  });
+
   it("liste les images légendées dans la table des figures, avec ancres et pages", () => {
     const PNG_URL = "data:image/png;base64,AAAA";
     const blocks: ExportBlock[] = [

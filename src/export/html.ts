@@ -13,7 +13,7 @@ import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
 import { citeLabel, type Reference } from "../data/refs";
 import type { Key, Lang } from "../i18n";
 import { LEAD_MAX } from "./leadIn";
-import { tocRange } from "../editor/mdExtensions";
+import { imageWidthPercent, resolveComments, tocRange } from "../editor/mdExtensions";
 
 export type ExportBlock = {
   id: string;
@@ -438,10 +438,14 @@ function caption(b: ExportBlock) {
   return text ? `<figcaption>${escapeHtml(text)}</figcaption>` : "";
 }
 
+const hasComment = (b: ExportBlock): boolean => b.type === "comment" || !!b.children?.some(hasComment);
+
 function renderImage(b: ExportBlock, ctx: Ctx): string {
   const src = mediaUrl(b, ctx.sources);
   if (!src) return "";
   const width = Number(b.props?.previewWidth);
+  // Largeur donnée en % du texte (et image pas redimensionnée depuis) : elle suit la largeur de la page.
+  const percent = b.props?.float === "left" || b.props?.float === "right" ? null : imageWidthPercent(b.props);
   const align = b.props?.textAlignment;
   const name = String(b.props?.name ?? "");
   const float = b.props?.float === "left" || b.props?.float === "right" ? ` float-${b.props.float}` : "";
@@ -454,7 +458,7 @@ function renderImage(b: ExportBlock, ctx: Ctx): string {
   ]
     .filter(Boolean)
     .join("");
-  return `<figure${id}${flow} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
+  return `<figure${id}${flow} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${percent ? ` style="width:${percent}%"` : width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
 }
 
 /** Page de garde : seule sur sa page, contenu centré, sans en-tête ni pied (voir printCss). */
@@ -843,7 +847,9 @@ function renderBlocks(list: ExportBlock[], ctx: Ctx): string {
 }
 
 /** Contenu de la page seul (sans en-tête ni styles). */
-export function renderBlocksHtml(blocks: ExportBlock[], sources: ExportSources, t: Translate): string {
+export function renderBlocksHtml(input: ExportBlock[], sources: ExportSources, t: Translate): string {
+  // Extensions gardées en commentaires par une version plus ancienne de l'application.
+  const blocks = input.some(hasComment) ? resolveComments(input) : input;
   const ctx: Ctx = {
     sources,
     t,
@@ -989,7 +995,9 @@ html, body { margin: 0; background: #fff; }
 .page pre.code { margin: 0.6em 0; padding: 16px 18px; border-radius: 6px; background: #f7f7f5; color: #24292e;
   font-family: ${MONO}; font-size: 0.85em; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .page pre.code code { padding: 0; background: none; color: inherit; font-size: inherit; }
-.page .table { margin: 0.6em 0; overflow-x: auto; }
+/* 1px de chaque côté : la moitié de la bordure extérieure d'un tableau à bordures fusionnées
+   déborde de sa boîte ; sans cette marge, un tableau pleine largeur perd sa bordure droite. */
+.page .table { margin: 0.6em 0; padding: 0 1px; overflow-x: auto; }
 .page table { border-collapse: collapse; font-size: 0.94em; }
 .page th, .page td { min-width: 60px; padding: 6px 10px; border: 1px solid #dcdcd8; text-align: left; vertical-align: top; }
 .page th { background: #f7f7f5; font-weight: 600; }
