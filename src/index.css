@@ -344,6 +344,35 @@ input[type="radio"]:focus-visible {
 
 /* Polices et taille de texte choisies par page. */
 .page-serif .bn-editor,
+/* Titre de la page : la copie invisible du texte donne la hauteur au champ (plusieurs lignes). */
+.page-title {
+  display: grid;
+}
+.page-title > textarea,
+.page-title::after {
+  grid-area: 1 / 1;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.page-title::after {
+  content: attr(data-value);
+  visibility: hidden;
+}
+.page-title > textarea {
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  text-align: inherit;
+}
+.page-title > textarea::placeholder {
+  color: var(--color-faint);
+}
 .page-serif .page-title {
   font-family: Lyon-Text, Georgia, "Times New Roman", serif;
 }

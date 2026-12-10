@@ -34,7 +34,7 @@ import {
   Hash,
   RotateCcw,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { InkLayer } from "../editor/InkLayer";
 import { inkArray, inkByBlock } from "../editor/ink";
@@ -172,32 +172,17 @@ function PageList({ title, pages }: { title: string; pages: PageMeta[] }) {
 }
 
 /**
- * Titre de la page : passe à la ligne et grandit avec le texte (jamais coupé ni à faire défiler). Un
- * titre reste sur un seul paragraphe : Entrée passe au contenu, un retour à la ligne collé devient un
- * espace.
+ * Titre de la page : passe à la ligne et grandit avec le texte (jamais coupé ni à faire défiler). La
+ * hauteur vient d'une copie invisible du texte (CSS, `.page-title::after`), elle suit donc la police,
+ * la taille et l'interligne choisis par les styles. Un titre reste sur un seul paragraphe : Entrée
+ * passe au contenu, un retour à la ligne collé devient un espace.
  */
-function TitleField(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => {
-      el.style.height = "auto";
-      el.style.height = `${el.scrollHeight}px`;
-    };
-    fit();
-    // Largeur changée (fenêtre, zoom des feuilles, police chargée) : nouvelle hauteur.
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth === width) return;
-      width = el.clientWidth;
-      fit();
-    });
-    observer.observe(el);
-    void document.fonts?.ready.then(fit);
-    return () => observer.disconnect();
-  }, [props.value]);
-  return <textarea ref={ref} rows={1} {...props} />;
+function TitleField({ className, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  return (
+    <div className={`page-title ${className ?? ""}`} data-value={`${props.value} `}>
+      <textarea rows={1} {...props} />
+    </div>
+  );
 }
 
 export function PageView({ id }: { id: string }) {
@@ -560,7 +545,7 @@ export function PageView({ id }: { id: string }) {
               e.currentTarget.blur();
               editor.current?.focus();
             }}
-            className="page-title block w-full resize-none overflow-hidden bg-transparent text-[40px] font-bold leading-[1.2] placeholder:text-faint"
+            className="w-full text-[40px] font-bold leading-[1.2]"
           />
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {tags.map((tag) => (
