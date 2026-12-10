@@ -6,6 +6,7 @@ import {
   collectNeeds,
   emptySources,
   escapeHtml,
+  isLeadIn,
   renderBlocksHtml,
   renderPageHtml,
   type ExportBlock,
@@ -496,5 +497,31 @@ describe("page de garde et espace vertical", () => {
     expect(html).toContain('<div class="nt-cover-authors">Alice<br>Bob</div>');
     expect(html).not.toContain("nt-cover-subtitle");
     expect(html).toContain('<div class="nt-space" style="height:25mm"></div>');
+  });
+});
+
+describe("isLeadIn", () => {
+  it("reconnaît un intertitre en gras, à garder avec ce qui le suit", () => {
+    expect(isLeadIn([text("Architecture", { bold: true })])).toBe(true);
+    expect(isLeadIn([text("Voir ", { bold: true }), { type: "link", href: "#", content: [text("ici", { bold: true })] }])).toBe(true);
+    expect(isLeadIn([text("Gras", { bold: true }), text(" puis normal")])).toBe(false);
+    expect(isLeadIn([text("Normal")])).toBe(false);
+    expect(isLeadIn([text("   ", { bold: true })])).toBe(false);
+    expect(isLeadIn([text("x".repeat(81), { bold: true })])).toBe(false);
+    expect(isLeadIn([text("Deux\nlignes", { bold: true })])).toBe(false);
+    expect(isLeadIn([])).toBe(false);
+  });
+
+  it("marque le paragraphe pour l'impression", () => {
+    const body = renderBlocksHtml(
+      [
+        { id: "a", type: "paragraph", content: [text("Comptes", { bold: true })] },
+        { id: "b", type: "paragraph", content: [text("Texte")] },
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body).toContain('<p class="lead">');
+    expect(body).toContain("<p>Texte</p>");
   });
 });

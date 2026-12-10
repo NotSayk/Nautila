@@ -12,6 +12,7 @@ import type { PageFont } from "../data/pages";
 import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
 import { citeLabel, type Reference } from "../data/refs";
 import type { Key, Lang } from "../i18n";
+import { LEAD_MAX } from "./leadIn";
 
 export type ExportBlock = {
   id: string;
@@ -645,11 +646,30 @@ function renderHeading(b: ExportBlock, ctx: Ctx): string {
   return heading + children(b, ctx);
 }
 
+/** Intertitre écrit en paragraphe, à garder avec ce qui le suit (voir leadIn.ts). */
+export function isLeadIn(content: unknown): boolean {
+  let text = "";
+  const bold = (items: unknown): boolean =>
+    Array.isArray(items) &&
+    items.every((item) => {
+      const node = item as { type?: string; text?: string; styles?: Styles; content?: unknown };
+      if (node?.type === "link") return bold(node.content);
+      if (node?.type !== "text") return false;
+      text += node.text ?? "";
+      return !(node.text ?? "").trim() || !!node.styles?.bold;
+    });
+  return bold(content) && text.trim().length > 0 && text.trim().length <= LEAD_MAX && !text.includes("\n");
+}
+
 function renderBlock(b: ExportBlock, ctx: Ctx): string {
   const style = styleAttr(blockStyle(b.props));
   switch (b.type) {
     case "paragraph":
-      return (hasContent(b.content) ? `<p${style}>${inline(b.content, ctx)}</p>` : "") + children(b, ctx);
+      return (
+        (hasContent(b.content)
+          ? `<p${isLeadIn(b.content) ? ` class="lead"` : ""}${style}>${inline(b.content, ctx)}</p>`
+          : "") + children(b, ctx)
+      );
     case "heading":
       return renderHeading(b, ctx);
     case "quote":
@@ -1025,12 +1045,14 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
   .page * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .cover { height: 140px; margin-bottom: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .has-cover .page-icon { margin-top: -56px; }
-  .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, details.toggle > summary { break-after: avoid; page-break-after: avoid; break-inside: avoid; }
-  .callout, .page table, .page tr, .page figure, .sketch, .flashcard, .math-block, .attachment, .page blockquote, .page img, .page svg,
+  .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, details.toggle > summary, .page p.lead { break-after: avoid; page-break-after: avoid; break-inside: avoid; }
+  /* Un tableau se coupe entre deux rangées, comme sur les feuilles à l'écran ; une rangée reste entière. */
+  .callout, .page tr, .page td, .page th, .page figure, .sketch, .flashcard, .math-block, .attachment, .page blockquote, .page img, .page svg,
   .columns { break-inside: avoid; page-break-inside: avoid; }
   .page thead { display: table-header-group; }
   .page .table, .page pre.code, .math-block { overflow: visible; }
-  .page p, .page li { orphans: 3; widows: 3; }
+  /* Deux lignes au moins de chaque côté d'un paragraphe coupé, comme sur les feuilles à l'écran. */
+  .page p, .page li { orphans: 2; widows: 2; }
   .page a { color: inherit; }
   .media audio, .media video { display: none; }
   .print-only { display: block; }

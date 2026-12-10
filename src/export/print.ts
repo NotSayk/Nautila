@@ -6,6 +6,7 @@
 // Fichier autonome de Paged.js (le paquet ne l'exporte pas par son nom), servi tel quel.
 import pagedUrl from "../../node_modules/pagedjs/dist/paged.polyfill.min.js?url";
 import { isTauri } from "../db";
+import { numberTocPages, pagedFixes } from "./pagedFixes";
 
 let frame: HTMLIFrameElement | null = null;
 
@@ -203,9 +204,22 @@ async function printInFrame(html: string) {
   const win = f.contentWindow;
   if (!win) throw new Error("print frame unavailable");
   await ready(win.document);
-  if (paged) keepCountersNative(win.document);
+  if (paged) {
+    keepCountersNative(win.document);
+    // Corrections branchées dans Paged.js avant le découpage (voir pagedFixes.ts).
+    (win as Window & { PagedConfig?: unknown }).PagedConfig = {
+      before: () => {
+        const paged = (win as Window & { Paged?: Parameters<typeof pagedFixes>[0] }).Paged;
+        if (paged?.Handler && paged.registeredHandlers) paged.registerHandlers(pagedFixes(paged));
+      },
+    };
+  }
   // Paged.js non chargé : impression directe, sans en-tête ni pied de page plutôt que rien.
-  if (paged && (await loadScript(win.document, new URL(pagedUrl, location.href).href))) await paginated(win);
+  if (paged && (await loadScript(win.document, new URL(pagedUrl, location.href).href))) {
+    await paginated(win);
+    // Sommaire : numéros des pages où tombent réellement les titres.
+    numberTocPages(win.document);
+  }
   win.addEventListener("afterprint", () => setTimeout(() => f === frame && (f.remove(), (frame = null)), 1000), {
     once: true,
   });

@@ -18,6 +18,7 @@ import {
 import type { PageLayout } from "../data/pages";
 import { bandPreview, PAPER_FORMATS, type Band, type BandContext, type Margins } from "../export/printSettings";
 import { blockSpacers, naturalOffset, type TextSpacer } from "../editor/pageFlow";
+import { isLeadInElement } from "../export/leadIn";
 import type { NautilaEditor } from "../editor/schema";
 import { useT } from "../i18n";
 import { IconButton, Menu } from "./common";
@@ -359,7 +360,7 @@ export function SheetStage({
         } else if (type === "heading") {
           block.keepWithNext = true;
           if (breakBeforeH1 && content?.dataset.level === "1") block.breakBefore = true;
-        }
+        } else if (type === "paragraph" && content && isLeadInElement(content)) block.keepWithNext = true;
         // Lignes (ou rangées) mesurées seulement si le bloc tombe en bas d'une feuille (voir run).
         const splitHere = columns === 1 && !block.kind;
         if (splitHere && SPLITTABLE.has(type))
