@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import { DOC_THEMES, type DocTheme } from "../editor/docStyle";
+import { cleanPatch, type PatchOp } from "./pagePatch";
 import { pageLayout, type PageLayout } from "./pages";
 
 /**
@@ -18,6 +19,8 @@ export type PendingEdit = {
   /** "replace" : le Markdown remplace tout le contenu ; "append" : il s'ajoute à la fin. */
   mode?: "replace" | "append";
   markdown?: string;
+  /** Opérations sur les blocs (update_page et edit_page), voir pagePatch.ts : le reste de la page est gardé. */
+  patch?: PatchOp[];
   /** Format demandé (null : page libre) ; absent : inchangé. */
   layout?: PageLayout | null;
   /** Thème du style du document (null : celui de l'application). */
@@ -38,6 +41,8 @@ function cleanEdit(raw: unknown): PendingEdit | null {
     edit.mode = r.mode;
     edit.markdown = r.markdown;
   }
+  const patch = cleanPatch(r.patch);
+  if (patch) edit.patch = patch;
   if (r.layout === null || pageLayout(r.layout)) edit.layout = pageLayout(r.layout);
   if (r.theme === null || DOC_THEMES.includes(r.theme as DocTheme)) edit.theme = r.theme as DocTheme | null;
   if (r.style === null || (r.style && typeof r.style === "object" && !Array.isArray(r.style)))

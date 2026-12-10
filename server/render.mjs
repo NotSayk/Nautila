@@ -117,7 +117,22 @@ export function pageSelection(spec, count, max = 20) {
  * Rend une page. `input` : voir RenderInput (src/render/render.ts) ; `loadFile(url)` : fichier
  * joint `nautila-file:…` ({ name, mime, data }) ou null. Renvoie le PDF, ou des PNG par page.
  */
-export async function renderPage({ staticDir, input, loadFile, format = "pdf", pages, scale = 1.5 }) {
+/**
+ * Rend une page. Si Chromium s'est arrêté pendant le rendu (plantage, manque de mémoire), il est
+ * relancé et le rendu refait une fois.
+ */
+export async function renderPage(options) {
+  try {
+    return await renderOnce(options);
+  } catch (err) {
+    if (err instanceof RenderUnavailable) throw err;
+    const b = await launching?.catch(() => null);
+    if (b?.isConnected()) throw err;
+    return renderOnce(options);
+  }
+}
+
+async function renderOnce({ staticDir, input, loadFile, format = "pdf", pages, scale = 1.5 }) {
   if (!staticDir)
     throw new RenderUnavailable("Rendu indisponible : le serveur ne sert pas l'application web (STATIC_DIR)");
   const index = await stat(join(staticDir, "render.html")).catch(() => null);

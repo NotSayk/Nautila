@@ -10,9 +10,11 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import * as Y from "yjs";
+import { applyTextEdits, planPatch } from "./pagePatch.mjs";
 import {
   DOC_FONTS,
   MARKDOWN_EXTENSIONS,
+  coerceStyle,
   STYLE_SCHEMA,
   pageStyle,
   styleProblems,
@@ -301,8 +303,9 @@ const q = {
   fileList: liveRows(
     "files",
     `id, json_extract(data, '$.name') AS name, json_extract(data, '$.mime') AS mime,
-     LENGTH(json_extract(data, '$.data')) AS size`,
+     LENGTH(json_extract(data, '$.data')) AS size, json_extract(data, '$.created_at') AS created_at`,
   ),
+  livePages: liveRows("pages", "data", LIVE_PAGE),
 };
 
 /**
@@ -1244,8 +1247,9 @@ function sheetSettingsOf(doc) {
  * son document : la structure et le découpage en feuilles restent visibles, contrairement au texte
  * brut de l'index de recherche.
  */
-function docMarkdown(doc) {
-  const out = [];
+function docChunks(doc, imageRef = defaultImageRef) {
+  let out = [];
+  let blockId = null;
   // Mise en forme courante en Markdown : une version réécrite par une IA la garde.
   const inline = (d) => {
     if (typeof d.insert !== "string") return "";
@@ -1328,7 +1332,8 @@ function docMarkdown(doc) {
         const opts = [Number.isFinite(width) && width > 0 ? `largeur ${Math.round(width)}px` : "", a ?? ""].filter(
           Boolean,
         );
-        const image = `![${String(attr(node, "caption") ?? attr(node, "name") ?? "").replace(/[[\]]/g, "")}](${/^(https?|nautila-file):/.test(url) ? url : "image"})`;
+        // Légende seule (le nom du fichier n'en est pas une : relu, il en deviendrait une).
+        const image = `![${String(attr(node, "caption") ?? "").replace(/[[\]\n]/g, "")}](${imageRef(url, blockId)})`;
         return opts.length ? `<!-- image: ${opts.join(", ")} -->\n${image}` : image;
       }
       case "coverpage": {
@@ -1378,16 +1383,49 @@ function docMarkdown(doc) {
       const name = String(child.nodeName).toLowerCase();
       if (name === "blockcontainer") {
         const [content, ...rest] = child.toArray();
+        const outer = blockId;
+        blockId = child.getAttribute("id") ?? null;
         if (content instanceof Y.XmlElement) {
           const line = block(content, depth);
           if (line) out.push(line);
         }
         for (const r of rest) if (r instanceof Y.XmlElement) walk(r, depth + 1);
+        blockId = outer;
       } else walk(child, depth);
     }
   };
-  walk(doc.getXmlFragment("doc"), 0);
-  return out.join("\n\n");
+  // Un morceau par bloc de premier niveau (avec ses sous-blocs) : l'unité des modifications (pagePatch.mjs).
+  const chunks = [];
+  const top = (node) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (String(child.nodeName).toLowerCase() !== "blockcontainer") {
+        top(child);
+        continue;
+      }
+      out = [];
+      walk({ toArray: () => [child] }, 0);
+      if (out.length) chunks.push({ id: child.getAttribute("id") ?? null, text: out.join("\n\n") });
+    }
+  };
+  top(doc.getXmlFragment("doc"));
+  return chunks;
+}
+
+/** Texte Markdown d'un document (voir docChunks). */
+const docMarkdown = (doc, imageRef) =>
+  docChunks(doc, imageRef)
+    .map((c) => c.text)
+    .join("\n\n");
+
+/**
+ * Adresse d'une image dans le Markdown, sans compte pour enregistrer les images intégrées : les
+ * fichiers joints gardent leur adresse nautila-file:, les images du web leur URL ; les autres sont
+ * désignées par leur bloc (nautila-block:).
+ */
+function defaultImageRef(url, blockId) {
+  if (/^(https?:|nautila-file:)/.test(url)) return url;
+  return blockId ? `nautila-block:${blockId}` : "image";
 }
 
 /**
@@ -1444,18 +1482,269 @@ function keepPendingEdits(current, data) {
   return { ...data, import_md: editsMark(base, [...(incoming?.edits ?? []), ...missing]) };
 }
 
+/** Modification du contenu (remplacement, ajout, ou opérations sur les blocs) encore en attente. */
+const contentEdit = (e) => !!e.mode || Array.isArray(e.patch);
+
 /** Texte d'une page pour les IA : Markdown lu dans son document, ou ce qu'il deviendra (modifications en attente). */
-function pageText(page) {
+function pageText(page, imageRef) {
   const stored = storedEdits(page.import_md);
-  if (stored && unapplied(stored.edits, page.ydoc).some((e) => e.mode)) return page.body ?? "";
+  if (stored && unapplied(stored.edits, page.ydoc).some(contentEdit)) return page.body ?? "";
   const doc = pageDoc(page);
   try {
-    const markdown = doc && docMarkdown(doc);
+    const markdown = doc && docMarkdown(doc, imageRef);
     if (markdown) return markdown;
   } catch {
     /* document illisible : texte brut de l'index */
   }
   return page.body ?? (stored ? stored.base : page.import_md) ?? "";
+}
+
+/** Identifiant de fichier stable pour une image intégrée (data:) : le même à chaque lecture. */
+const dataFileId = (url) =>
+  sha(url)
+    .slice(0, 32)
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+
+/** Image intégrée (data:) : type et contenu en base64, ou null si elle est illisible. */
+function dataImage(url) {
+  const m = /^data:([\w.+-]+\/[\w.+-]+)?((?:;[^,;]*)*?)(;base64)?,(.*)$/s.exec(url);
+  if (!m) return null;
+  const mime = m[1] || "application/octet-stream";
+  let data;
+  try {
+    data = m[3] ? m[4].replace(/\s+/g, "") : Buffer.from(decodeURIComponent(m[4]), "utf8").toString("base64");
+  } catch {
+    return null;
+  }
+  return data ? { mime, data } : null;
+}
+
+const FILE_REF = /nautila-file:([\w-]{1,100})/g;
+const BLOCK_REF = /nautila-block:([\w-]{1,100})/g;
+
+/**
+ * Lecture d'une page pour les outils qui la modifient : texte, morceaux par bloc, version, et
+ * références d'images. Chaque image a une adresse stable dans le texte : nautila-file:<id> pour un
+ * fichier joint, l'URL d'une image du web, nautila-block:<id> pour une image qu'on ne sait désigner
+ * autrement. Une image intégrée au document (data:) devient un fichier joint du compte, au même
+ * identifiant à chaque lecture (enregistré par save()).
+ */
+function readForAgent(user, page) {
+  const doc = pageDoc(page);
+  const files = new Map(); // id → enregistrement à créer
+  const images = new Map(); // id de bloc → adresse
+  const cited = new Set(); // fichiers déjà dans le document
+  const imageRef = (url, blockId) => {
+    if (blockId) images.set(blockId, url);
+    if (/^https?:/.test(url)) return url;
+    const file = /^nautila-file:([\w-]{1,100})$/.exec(url);
+    if (file) {
+      cited.add(file[1]);
+      return url;
+    }
+    if (url.startsWith("data:")) {
+      const image = dataImage(url);
+      if (image) {
+        const id = dataFileId(url);
+        cited.add(id);
+        if (!files.has(id) && !q.hasFile.get(user.id, id)) {
+          const ext = (image.mime.split("/")[1] ?? "bin").replace(/[^\w]/g, "").slice(0, 8) || "bin";
+          files.set(id, { id, name: `image.${ext}`, mime: image.mime, data: image.data, created_at: Date.now() });
+        }
+        return `nautila-file:${id}`;
+      }
+    }
+    return blockId ? `nautila-block:${blockId}` : "image";
+  };
+  const text = pageText(page, imageRef);
+  let chunks = null;
+  if (doc) {
+    try {
+      chunks = docChunks(doc, imageRef);
+    } catch {
+      chunks = null;
+    }
+  }
+  return {
+    doc,
+    text,
+    chunks,
+    images,
+    cited,
+    version: pageVersion(page, text),
+    /** Lignes à enregistrer avec la page : images intégrées devenues fichiers, et leur lien à la page. */
+    fileRows: () =>
+      [...files.values()].flatMap((f) => [
+        { tbl: "files", id: f.id, data: f },
+        { tbl: "page_files", id: `${page.id}|${f.id}`, data: { page_id: page.id, file_id: f.id } },
+      ]),
+    /** Enregistre les fichiers des images intégrées (une seule fois : l'identifiant ne change pas). */
+    save() {
+      const rows = this.fileRows();
+      if (rows.length) putRecords(user, rows);
+      files.clear();
+    },
+  };
+}
+
+/**
+ * Fichiers utilisés par une page, dans l'ordre du document : images et autres blocs à fichier
+ * (`file` : identifiant d'un fichier joint, `data` : image intégrée), et couverture de la page.
+ */
+function pageFileUses(page) {
+  const out = [];
+  const add = (url, type, caption) => {
+    if (typeof url !== "string") return;
+    const file = /^nautila-file:([\w-]{1,100})$/.exec(url);
+    if (file) out.push({ file: file[1], type, caption });
+    else if (url.startsWith("data:")) out.push({ data: url, type, caption });
+  };
+  const doc = pageDoc(page);
+  const walk = (node) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const url = child.getAttribute("url");
+      if (url) add(url, String(child.nodeName), String(child.getAttribute("caption") ?? "").trim());
+      walk(child);
+    }
+  };
+  if (doc) walk(doc.getXmlFragment("doc"));
+  add(page.cover, "cover", "");
+  return out;
+}
+
+/** Version d'une page telle qu'une IA la voit (titre, format, texte) : change dès que l'un d'eux change. */
+const pageVersion = (page, text) =>
+  `v${sha(JSON.stringify([page.title ?? "", page.layout ?? null, text])).slice(0, 16)}`;
+
+/** Refuse une modification faite sur une version dépassée de la page. */
+function checkVersion(base, current) {
+  if (base === undefined || base === null) return;
+  if (typeof base !== "string") throw new HttpError(400, "base_version doit être un texte (version donnée par read_page)");
+  if (base !== current)
+    throw new HttpError(
+      409,
+      `Conflit : la page a changé depuis la version ${base}. Version actuelle : ${current}. Relis-la avec read_page, refais tes modifications sur ce texte et renvoie-les avec base_version "${current}".`,
+    );
+}
+
+/** Vérifie que chaque image du nouveau texte désigne une image connue ; lève une erreur sinon. */
+function checkImageRefs(user, page, read, markdown) {
+  const unknown = [];
+  for (const [, id] of markdown.matchAll(FILE_REF)) {
+    if (read.cited.has(id) || q.hasFile.get(user.id, id)) continue;
+    if (page.share_id && q.sharedFile.get(page.share_id, id, user.id)) continue;
+    unknown.push(`nautila-file:${id}`);
+  }
+  for (const [, id] of markdown.matchAll(BLOCK_REF)) if (!read.images.has(id)) unknown.push(`nautila-block:${id}`);
+  if (unknown.length)
+    throw new HttpError(
+      400,
+      `Image inconnue : ${[...new Set(unknown)].slice(0, 10).join(", ")}. Garde les références d'images telles que read_page les donne (ou un fichier de list_files) ; la page n'a pas été modifiée.`,
+    );
+}
+
+/** Page que ce compte peut modifier par les outils (ni base de données, ni verrouillée, ni en lecture seule). */
+function writablePage(user, id) {
+  const page = findPage(user, id);
+  if (page.kind === "database") throw new HttpError(400, "Une base de données ne se modifie pas avec cet outil");
+  if (page.locked) throw new HttpError(403, "Page verrouillée dans l'application : déverrouille-la pour la modifier");
+  const share = page.share_id ? q.share.get(page.share_id) : null;
+  if (share && ["view", "none"].includes(roleOf(share, user)))
+    throw new HttpError(403, "Page partagée en lecture seule pour ce compte");
+  return page;
+}
+
+/**
+ * Enregistre une modification de page (update_page, edit_page). Le nouveau texte est comparé aux
+ * blocs du document (pagePatch.mjs) : seuls ceux qui changent sont remplacés, par l'application, à
+ * l'ouverture de la page. `read` : lecture déjà faite (readForAgent), sinon faite ici.
+ */
+function writePage(user, page, { markdown, mode = "replace", title, format, look, baseVersion, read }) {
+  read ??= readForAgent(user, page);
+  checkVersion(baseVersion, read.version);
+  let newText;
+  if (markdown !== undefined)
+    newText = mode === "append" ? (read.text ? `${read.text}\n\n${markdown}` : markdown) : markdown;
+  if (newText !== undefined) checkImageRefs(user, page, read, newText);
+
+  const next = { ...page, updated_at: Date.now() };
+  if (title !== undefined) next.title = text(title, 300);
+  if (format !== undefined) next.layout = format;
+  const stored = storedEdits(page.import_md);
+  const edit = { id: uuid(), ...(look ?? {}) };
+  const wanted = (e) => contentEdit(e) || "layout" in e || "theme" in e || "style" in e;
+  let changed = false;
+  let plan = null;
+  if (!page.ydoc) {
+    // Page jamais ouverte : son contenu en attente est réécrit (le format suit la ligne de la page,
+    // sauf pour une page partagée, dont le document fait foi).
+    let base = stored ? stored.base : (page.import_md ?? null);
+    let edits = stored ? stored.edits : [];
+    if (newText !== undefined && newText !== read.text) {
+      changed = true;
+      next.body = newText;
+      if (mode === "replace" || (!edits.length && !/^<!--(html|blocks)-->/.test(base ?? ""))) {
+        base = mode === "append" && base ? `${base}\n\n${markdown}` : newText;
+        if (mode === "replace") edits = edits.filter((e) => !contentEdit(e));
+      } else Object.assign(edit, { mode, markdown });
+    }
+    if (format !== undefined && page.share_id) edit.layout = format;
+    if (wanted(edit)) edits = [...edits, edit];
+    next.import_md = edits.length ? editsMark(base, edits) : base;
+  } else {
+    let edits = stored ? unapplied(stored.edits, page.ydoc) : [];
+    if (newText !== undefined) {
+      const pendingContent = edits.some(contentEdit);
+      // Remplacement ou ajout en attente d'un ancien serveur : on ne sait pas encore à quels blocs il aboutira.
+      const legacy = edits.some((e) => e.mode);
+      if (!legacy && read.chunks && read.chunks.every((c) => c.id)) {
+        plan = planPatch(read.chunks, newText);
+        // Les opérations sont calculées sur le document : elles remplacent celles encore en attente.
+        edits = edits.filter((e) => !contentEdit(e));
+        if (plan.length) edit.patch = plan;
+        changed = plan.length > 0 || pendingContent;
+      } else if (newText !== read.text) {
+        if (mode === "replace") edits = edits.filter((e) => !contentEdit(e));
+        Object.assign(edit, mode === "replace" ? { mode, markdown: newText } : { mode, markdown });
+        changed = true;
+      }
+      if (changed) next.body = newText;
+    }
+    if (format !== undefined) edit.layout = format;
+    if (wanted(edit)) edits = [...edits, edit];
+    next.import_md = edits.length ? editsMark(null, edits) : null;
+  }
+
+  if (!changed && title === undefined && format === undefined && !look)
+    return {
+      id: page.id,
+      title: page.title,
+      layout: pageFormat(page),
+      version: read.version,
+      applied: "rien à changer : le texte est celui de la page",
+    };
+  if (storedEdits(next.import_md)?.edits.length > MAX_PENDING_EDITS)
+    throw new HttpError(409, "Trop de modifications en attente : ouvre la page dans l'application pour les appliquer");
+  putRecords(user, [...read.fileRows(), { tbl: "pages", id: page.id, data: next }]);
+  const after = readForAgent(user, next);
+  return {
+    id: page.id,
+    title: next.title,
+    layout: pageFormat(next),
+    version: after.version,
+    applied: storedEdits(next.import_md)
+      ? "à l'ouverture de la page dans l'application (tout de suite si elle est ouverte) ; render_page la montre déjà"
+      : "immédiatement",
+    ...(plan
+      ? {
+          blocks: {
+            kept: read.chunks.length - plan.reduce((n, op) => n + op.remove.length, 0),
+            replaced: plan.reduce((n, op) => n + op.remove.length, 0),
+          },
+        }
+      : {}),
+  };
 }
 
 /** Paramètre `theme` des outils de page. */
@@ -1468,8 +1757,10 @@ const THEME_PARAM = {
 };
 
 /** Thème et style demandés à un outil (vérifiés), ou null s'il n'y en a pas. */
-function styleEdit(theme, style) {
-  if (theme === undefined && style === undefined) return null;
+function styleEdit(theme, rawStyle) {
+  if (theme === undefined && rawStyle === undefined) return null;
+  // Certains clients MCP envoient l'objet en texte JSON (« style : un objet est attendu ») : il est relu.
+  const style = coerceStyle(rawStyle);
   if (theme !== undefined && theme !== null && !Object.hasOwn(DOC_THEMES, theme))
     throw new HttpError(
       400,
@@ -1484,6 +1775,23 @@ function styleEdit(theme, style) {
   }
   return { ...(theme !== undefined ? { theme } : {}), ...(style !== undefined ? { style } : {}) };
 }
+
+/** Règles des modifications de page, reprises dans les descriptions des outils. */
+const IMAGE_REFS_HELP =
+  "Images : chaque image du texte a une référence stable, à recopier telle quelle : ![Légende](nautila-file:<id>) pour un fichier joint (list_files les décrit), l'URL d'une image du web, ou ![Légende](nautila-block:<id>) pour une image que seul son bloc désigne ; la ligne <!-- image: largeur …, centre --> qui la précède donne sa largeur et son alignement. Le texte entre crochets est la légende. Une référence inconnue fait refuser la modification, sans rien changer.";
+const VERSION_HELP =
+  "Versions : read_page renvoie `version` ; passe-la en `base_version`. Si la page a changé depuis (dans l'application ou par un autre appel), la modification est refusée avec la version actuelle : relis la page et recommence sur ce texte. Chaque modification réussie renvoie la nouvelle `version`, à utiliser pour la suivante.";
+const KEEP_HELP =
+  "Rien n'est perdu : le texte envoyé est comparé à la page bloc par bloc, et seuls les blocs dont le texte change sont remplacés. Les autres restent identiques, avec ce que le Markdown ne montre pas (dessins, flashcards, mise en forme avancée, largeurs). Chaque appel crée une version dans l'historique de la page.";
+const EDIT_PAGE_DESCRIPTION = `Modifie quelques passages d'une page sans la renvoyer entière : chaque remplacement { old_text, new_text } porte sur le Markdown tel que read_page le renvoie. old_text doit y apparaître exactement une fois au moment où il s'applique (les remplacements s'appliquent dans l'ordre) : recopie-le exactement, avec assez de contexte pour qu'il soit unique ; new_text vide le supprime. Tout passe ou rien : si un remplacement échoue (old_text absent ou en plusieurs exemplaires), l'erreur dit lequel et pourquoi, et la page n'est pas modifiée.
+
+${KEEP_HELP}
+
+${VERSION_HELP} base_version est obligatoire ici.
+
+${IMAGE_REFS_HELP} Pour changer une légende, remplace le texte entre crochets ; pour la largeur, la ligne <!-- image: … -->.
+
+La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte) ; render_page et read_page la montrent déjà. Préfère edit_page à update_page pour corriger une page existante.`;
 
 const TOOLS = [
   {
@@ -1526,13 +1834,23 @@ const TOOLS = [
   },
   {
     name: "read_page",
-    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`), les sections et les extensions de mise en page (page de garde, sommaire, alignements, espaces, largeur des images : voir \`markdown_extensions\`), et \`sheet\` donne la mise en page : respecte ce format si tu proposes une version modifiée. \`style\` donne le style du document (thème, polices, couleurs, code, tableaux, en-tête et pied de page, marges) : \`document\` ce que la page règle elle-même, \`effective\` le résultat avec le thème ; \`themes\` et \`fonts\` listent les valeurs possibles. Pour enregistrer une modification, utilise update_page ; pour voir le résultat imprimé, render_page.`,
+    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`), les sections et les extensions de mise en page (page de garde, sommaire, alignements, espaces, largeur des images : voir \`markdown_extensions\`), et \`sheet\` donne la mise en page : respecte ce format si tu proposes une version modifiée. \`style\` donne le style du document (thème, polices, couleurs, code, tableaux, en-tête et pied de page, marges) : \`document\` ce que la page règle elle-même, \`effective\` le résultat avec le thème ; \`themes\` et \`fonts\` listent les valeurs possibles. \`version\` identifie l'état lu : à passer en base_version à edit_page ou update_page.
+
+${IMAGE_REFS_HELP}
+
+Pour corriger quelques passages, utilise edit_page ; pour réécrire la page, update_page avec ce texte modifié ; pour voir le résultat imprimé, render_page.`,
     inputSchema: { type: "object", properties: { page_id: str() }, required: ["page_id"] },
     run(user, { page_id }) {
       const page = findPage(user, page_id);
       const layout = pageFormat(page);
-      const text = pageText(page);
-      const doc = pageDoc(page);
+      const read = readForAgent(user, page);
+      // Images intégrées au document : enregistrées comme fichiers, pour que leurs références tiennent.
+      try {
+        read.save();
+      } catch {
+        /* espace plein : la lecture se fait quand même, ces images seront refusées à l'écriture */
+      }
+      const { text, doc } = read;
       const sheet = layout ? { format: PAGE_FORMATS[layout], ...sheetSettingsOf(doc) } : undefined;
       const stored = storedEdits(page.import_md);
       let style;
@@ -1546,6 +1864,7 @@ const TOOLS = [
         title: page.title,
         kind: page.kind,
         layout,
+        version: read.version,
         ...(sheet ? { sheet } : {}),
         text,
         style,
@@ -1715,7 +2034,13 @@ const TOOLS = [
   },
   {
     name: "update_page",
-    description: `Modifie une page existante : remplace tout son contenu par du Markdown (mode "replace", par défaut) ou ajoute du Markdown à la fin (mode "append"), change son titre, son format (layout "a4", "a4-landscape" ou "free" pour une page libre) ou la mise en forme du document (theme, style). Pour une réécriture, lis d'abord la page avec read_page et renvoie-la entière : ce qui n'est pas dans le Markdown (dessins, flashcards, mise en forme avancée) est perdu en mode "replace", préfère "append" pour un simple ajout.
+    description: `Modifie une page existante : remplace tout son contenu par du Markdown (mode "replace", par défaut) ou ajoute du Markdown à la fin (mode "append"), change son titre, son format (layout "a4", "a4-landscape" ou "free" pour une page libre) ou la mise en forme du document (theme, style). Pour une réécriture, lis d'abord la page avec read_page et renvoie son texte modifié, entier. Pour ne changer que quelques passages, edit_page est plus simple et plus sûr.
+
+${KEEP_HELP} Renvoyer le texte de read_page sans le changer ne modifie rien.
+
+${VERSION_HELP}
+
+${IMAGE_REFS_HELP}
 
 Mise en page dans le Markdown (commentaires HTML, ignorés par les autres outils) :
 ${MARKDOWN_EXTENSIONS.map((e) => `- ${e.name} : ${e.syntax.replace(/\n/g, " ⏎ ")} → ${e.effect}`).join("\n")}
@@ -1735,6 +2060,9 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
         page_id: str(),
         markdown: str({ description: "Nouveau contenu (replace) ou contenu à ajouter (append) ; facultatif" }),
         mode: { type: "string", enum: ["replace", "append"], description: 'Par défaut "replace"' },
+        base_version: str({
+          description: "Version de la page donnée par read_page : refus (conflit) si elle a changé depuis. Facultatif, conseillé",
+        }),
         title: str({ description: "Nouveau titre, facultatif" }),
         layout: {
           type: "string",
@@ -1746,14 +2074,8 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
       },
       required: ["page_id"],
     },
-    run(user, { page_id, markdown, mode = "replace", title, layout, theme, style }) {
-      const page = findPage(user, page_id);
-      if (page.kind === "database") throw new HttpError(400, "Une base de données ne se modifie pas avec cet outil");
-      if (page.locked)
-        throw new HttpError(403, "Page verrouillée dans l'application : déverrouille-la pour la modifier");
-      const share = page.share_id ? q.share.get(page.share_id) : null;
-      if (share && ["view", "none"].includes(roleOf(share, user)))
-        throw new HttpError(403, "Page partagée en lecture seule pour ce compte");
+    run(user, { page_id, markdown, mode = "replace", title, layout, theme, style, base_version }) {
+      const page = writablePage(user, page_id);
       if (mode !== "replace" && mode !== "append") throw new HttpError(400, 'mode doit valoir "replace" ou "append"');
       if (markdown !== undefined && typeof markdown !== "string")
         throw new HttpError(400, "markdown doit être un texte");
@@ -1770,59 +2092,69 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
         throw new HttpError(400, "Rien à modifier : donne markdown, title, layout, theme ou style");
 
       const md = markdown === undefined ? undefined : text(markdown, 2 * MB);
-      const next = { ...page, updated_at: Date.now() };
-      if (title !== undefined) next.title = text(title, 300);
-      if (format !== undefined) next.layout = format;
-      if (md !== undefined) {
-        const before = mode === "append" ? pageText(page) : "";
-        next.body = before ? `${before}\n\n${md}` : md;
-      }
-
-      const stored = storedEdits(page.import_md);
-      const edit = { id: uuid(), ...(look ?? {}) };
-      if (md !== undefined) Object.assign(edit, { mode, markdown: md });
-      const wanted = (e) => e.mode || "layout" in e || "theme" in e || "style" in e;
-      if (!page.ydoc) {
-        // Page jamais ouverte : son contenu en attente est réécrit (le format suit la ligne de la page,
-        // sauf pour une page partagée, dont le document fait foi).
-        let base = stored ? stored.base : (page.import_md ?? null);
-        let edits = stored ? stored.edits : [];
-        if (md !== undefined && (mode === "replace" || (!edits.length && !/^<!--(html|blocks)-->/.test(base ?? "")))) {
-          base = mode === "append" && base ? `${base}\n\n${md}` : md;
-          if (mode === "replace") edits = edits.filter((e) => !e.mode);
-          delete edit.mode;
-          delete edit.markdown;
+      return writePage(user, page, { markdown: md, mode, title, format, look, baseVersion: base_version });
+    },
+  },
+  {
+    name: "edit_page",
+    description: EDIT_PAGE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        page_id: str(),
+        base_version: str({ description: "Version de la page donnée par read_page (ou par la dernière modification)" }),
+        edits: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          description: "Remplacements appliqués dans l'ordre, tous ou aucun",
+          items: {
+            type: "object",
+            properties: {
+              old_text: str({ description: "Texte exact du Markdown de read_page, présent une seule fois" }),
+              new_text: str({ description: "Texte qui le remplace (vide pour le supprimer)" }),
+            },
+            required: ["old_text", "new_text"],
+          },
+        },
+      },
+      required: ["page_id", "base_version", "edits"],
+    },
+    run(user, { page_id, base_version, edits: rawEdits }) {
+      const page = writablePage(user, page_id);
+      let edits = rawEdits;
+      if (typeof edits === "string") {
+        try {
+          edits = JSON.parse(edits);
+        } catch {
+          throw new HttpError(400, "edits doit être une liste de { old_text, new_text } (JSON illisible)");
         }
-        if (format !== undefined && share) edit.layout = format;
-        if (wanted(edit)) edits = [...edits, edit];
-        next.import_md = edits.length ? editsMark(base, edits) : base;
-      } else {
-        let edits = stored ? unapplied(stored.edits, page.ydoc) : [];
-        if (md !== undefined && mode === "replace") edits = edits.filter((e) => !e.mode);
-        if (format !== undefined) edit.layout = format;
-        if (wanted(edit)) edits = [...edits, edit];
-        next.import_md = edits.length ? editsMark(null, edits) : null;
       }
-      if (storedEdits(next.import_md)?.edits.length > MAX_PENDING_EDITS)
+      if (typeof base_version !== "string" || !base_version)
+        throw new HttpError(400, "base_version est obligatoire : c'est la version donnée par read_page");
+      if (!Array.isArray(edits) || edits.length === 0 || edits.length > 100)
+        throw new HttpError(400, "edits doit être une liste de 1 à 100 remplacements { old_text, new_text }");
+      if (!page.ydoc && /^<!--(html|blocks)-->/.test(storedEdits(page.import_md)?.base ?? page.import_md ?? ""))
         throw new HttpError(
           409,
-          "Trop de modifications en attente : ouvre la page dans l'application pour les appliquer",
+          "Page importée jamais ouverte : ouvre-la une fois dans l'application, ou réécris-la avec update_page",
         );
-      putRecord(user, "pages", page.id, next);
-      return {
-        id: page.id,
-        title: next.title,
-        layout: pageFormat(next),
-        applied: storedEdits(next.import_md)
-          ? "à l'ouverture de la page dans l'application (tout de suite si elle est ouverte)"
-          : "immédiatement",
-      };
+      const read = readForAgent(user, page);
+      checkVersion(base_version, read.version);
+      let next;
+      try {
+        next = applyTextEdits(read.text, edits);
+      } catch (err) {
+        throw new HttpError(400, `${err.message.replace(/\.$/, "")}. Aucune modification n'a été enregistrée.`);
+      }
+      if (next.length > 2 * MB) throw new HttpError(413, "Page trop longue après modification");
+      return writePage(user, page, { markdown: next, mode: "replace", read });
     },
   },
   {
     name: "render_page",
     description:
-      'Rend une page telle qu\'elle s\'imprime (même moteur et même mise en forme que l\'export PDF de l\'application : thème, polices intégrées, page de garde, sommaire numéroté, en-têtes et pieds), modifications en attente comprises. format "pdf" (par défaut) renvoie le PDF ; format "png" renvoie une image par page (pages : "1-3,5", 20 au plus). Sert à vérifier une mise en page après update_page. Les images venues d\'autres sites ne sont pas chargées.',
+      'Rend une page telle qu\'elle s\'imprime (même moteur et même mise en forme que l\'export PDF de l\'application : thème, polices intégrées, page de garde, sommaire numéroté, en-têtes et pieds), modifications en attente comprises. format "pdf" (par défaut) renvoie le PDF ; format "png" renvoie une image par page (pages : "1-3,5", 20 au plus). Sert à vérifier une mise en page après update_page ou edit_page. Les images venues d\'autres sites ne sont pas chargées. Un rendu long (plus de 45 s) continue sur le serveur : l\'outil le dit, et le relancer avec les mêmes paramètres renvoie le résultat dès qu\'il est prêt ; un rendu déjà fait est renvoyé aussitôt tant que la page n\'a pas changé. Une réponse trop lourde (PDF de plus de 12 Mo) est refusée avec sa taille : rends alors en PNG, quelques pages à la fois.',
     inputSchema: {
       type: "object",
       properties: {
@@ -1839,24 +2171,51 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
       if (format !== "pdf" && format !== "png") throw new HttpError(400, 'format doit valoir "pdf" ou "png"');
       const zoom = scale === undefined ? 1.5 : Number(scale);
       if (!Number.isFinite(zoom) || zoom < 0.5 || zoom > 3) throw new HttpError(400, "scale doit être entre 0,5 et 3");
-      const result = await renderQueued(() => renderPageOf(user, page, { format, pages, scale: zoom }));
+      const result = await renderPageOf(user, page, { format, pages, scale: zoom });
       const name = `${(page.title || "page").replace(/[\\/:*?"<>|]/g, "-").slice(0, 80)}.pdf`;
-      const summary = {
-        type: "text",
-        text: JSON.stringify({
-          id: page.id,
-          title: page.title,
-          layout: pageFormat(page),
-          pages: result.pages,
-          cover_pages: result.cover_pages,
-          first_page_number: result.first_page_number,
-          ...(format === "png" ? { rendered: result.images.map((i) => i.page) } : { file: name }),
-        }),
+      const mb = (n) => `${(n / MB).toFixed(1).replace(".", ",")} Mo`;
+      const meta = {
+        id: page.id,
+        title: page.title,
+        layout: pageFormat(page),
+        pages: result.pages,
+        cover_pages: result.cover_pages,
+        first_page_number: result.first_page_number,
       };
-      if (format === "png")
-        return {
-          content: [summary, ...result.images.map((i) => ({ type: "image", data: i.png, mimeType: "image/png" }))],
+      if (format === "png") {
+        // Images renvoyées tant que la réponse reste d'une taille que les clients acceptent.
+        const sent = [];
+        let bytes = 0;
+        for (const image of result.images) {
+          if (sent.length > 0 && bytes + image.png.length > RENDER_REPLY_BYTES) break;
+          sent.push(image);
+          bytes += image.png.length;
+        }
+        const omitted = result.images.slice(sent.length).map((i) => i.page);
+        const summary = {
+          ...meta,
+          rendered: sent.map((i) => i.page),
+          bytes,
+          ...(omitted.length
+            ? {
+                omitted,
+                note: `Pages ${omitted.join(", ")} non renvoyées (réponse limitée à ${mb(RENDER_REPLY_BYTES)}) : demande-les avec pages, ou une échelle plus petite.`,
+              }
+            : {}),
         };
+        return {
+          content: [
+            { type: "text", text: JSON.stringify(summary) },
+            ...sent.map((i) => ({ type: "image", data: i.png, mimeType: "image/png" })),
+          ],
+        };
+      }
+      if (result.pdf.length > RENDER_REPLY_BYTES)
+        throw new HttpError(
+          413,
+          `Le PDF fait ${mb(result.pdf.length)} (${result.pages} pages), trop pour une réponse (limite ${mb(RENDER_REPLY_BYTES)}) : vérifie la mise en page en PNG, quelques pages à la fois (format "png", pages "1-5"), ou réduis les images de la page.`,
+        );
+      const summary = { type: "text", text: JSON.stringify({ ...meta, file: name, bytes: result.pdf.length }) };
       return {
         content: [
           summary,
@@ -1890,15 +2249,72 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
   },
   {
     name: "list_files",
-    description: "Liste les fichiers joints aux notes (images, PDF, audio).",
-    inputSchema: { type: "object", properties: {} },
-    run: (user) =>
-      q.fileList.all(user.id).map((f) => ({
-        id: f.id,
-        name: f.name,
-        mime: f.mime,
-        bytes: Math.round(((f.size ?? 0) * 3) / 4),
-      })),
+    description:
+      "Liste les fichiers joints aux notes (images, PDF, audio) : pour chacun, sa référence (nautila-file:<id>, celle du texte de read_page), son nom, son type, sa taille, sa date d'ajout, et les pages qui l'utilisent (page_id, titre, légende de la figure). Avec page_id, seulement les fichiers de cette page, dans l'ordre où ils y apparaissent. Les images intégrées au document d'une page y deviennent des fichiers joints, avec une référence stable.",
+    inputSchema: {
+      type: "object",
+      properties: { page_id: str({ description: "Ne lister que les fichiers utilisés par cette page, facultatif" }) },
+    },
+    run(user, { page_id } = {}) {
+      const pages = page_id ? [findPage(user, page_id)] : q.livePages.all(user.id).map((r) => JSON.parse(r.data));
+      const uses = new Map(); // id du fichier → utilisations
+      const order = [];
+      const created = [];
+      for (const page of pages) {
+        for (const use of pageFileUses(page)) {
+          let id = use.file;
+          if (!id && use.data) {
+            id = dataFileId(use.data);
+            const image = dataImage(use.data);
+            if (image && !q.hasFile.get(user.id, id) && !created.some((r) => r.id === id)) {
+              const ext = (image.mime.split("/")[1] ?? "bin").replace(/[^\w]/g, "").slice(0, 8) || "bin";
+              created.push(
+                { tbl: "files", id, data: { id, name: `image.${ext}`, mime: image.mime, data: image.data, created_at: Date.now() } },
+                { tbl: "page_files", id: `${page.id}|${id}`, data: { page_id: page.id, file_id: id } },
+              );
+            }
+          }
+          if (!id) continue;
+          if (!uses.has(id)) {
+            uses.set(id, []);
+            order.push(id);
+          }
+          uses.get(id).push({
+            page_id: page.id,
+            title: page.title ?? "",
+            type: use.type,
+            ...(use.caption ? { caption: use.caption } : {}),
+          });
+        }
+      }
+      if (created.length) {
+        try {
+          putRecords(user, created.filter((r, i) => created.findIndex((o) => o.tbl === r.tbl && o.id === r.id) === i));
+        } catch {
+          /* espace plein : ces images restent intégrées, sans fichier */
+        }
+      }
+      const files = new Map(q.fileList.all(user.id).map((f) => [f.id, f]));
+      const ids = page_id ? order : [...order, ...[...files.keys()].filter((id) => !uses.has(id))];
+      const shared = (id) => pages[0]?.share_id && q.sharedFile.get(pages[0].share_id, id, user.id);
+      return ids.flatMap((id) => {
+        const f = files.get(id);
+        if (!f && !(page_id && shared(id))) return [];
+        const info = f ?? JSON.parse(shared(id).data);
+        return [
+          {
+            id,
+            ref: `nautila-file:${id}`,
+            name: info.name,
+            mime: info.mime,
+            bytes: Math.round(((f ? (f.size ?? 0) : String(info.data ?? "").length) * 3) / 4),
+            added_at: Number.isFinite(info.created_at) ? new Date(info.created_at).toISOString() : null,
+            used_in: uses.get(id) ?? [],
+            ...(f ? {} : { owner: "autre participant de la page partagée" }),
+          },
+        ];
+      });
+    },
   },
   {
     name: "get_file",
@@ -1923,6 +2339,54 @@ La modification est appliquée par l'application à l'ouverture de la page (tout
     },
   },
 ];
+
+/**
+ * Rendus déjà faits ou en cours, par contenu : un client MCP qui abandonne au bout de son délai puis
+ * relance la même demande retrouve le rendu en cours (ou fini) au lieu d'en lancer un autre.
+ */
+const RENDER_WAIT = Math.max(1, num(env.RENDER_WAIT_MS, 45_000));
+const RENDER_KEEP = 10 * MINUTE;
+const RENDER_CACHE_BYTES = 64 * MB;
+/** Taille au-delà de laquelle un rendu n'est pas renvoyé en entier (les clients MCP refusent les réponses énormes). */
+const RENDER_REPLY_BYTES = num(env.RENDER_MAX_MB, 12) * MB;
+const renders = new Map(); // clé → { promise, done, at, bytes }
+const STILL_RENDERING = Symbol("rendu en cours");
+
+function renderCached(key, task) {
+  const now = Date.now();
+  let total = 0;
+  for (const [k, entry] of [...renders].reverse()) {
+    if (!entry.done) continue;
+    if (now - entry.at > RENDER_KEEP || total + entry.bytes > RENDER_CACHE_BYTES) renders.delete(k);
+    else total += entry.bytes;
+  }
+  const hit = renders.get(key);
+  if (hit) return hit.promise;
+  const entry = { done: false, at: now, bytes: 0 };
+  entry.promise = task().then(
+    (result) => {
+      entry.done = true;
+      entry.at = Date.now();
+      entry.bytes = (result.pdf?.length ?? 0) + (result.images ?? []).reduce((n, i) => n + i.png.length, 0);
+      return result;
+    },
+    (err) => {
+      renders.delete(key); // un échec n'est pas gardé : la relance réessaie
+      throw err;
+    },
+  );
+  renders.set(key, entry);
+  return entry.promise;
+}
+
+/** Attend le rendu au plus RENDER_WAIT ; au-delà, il continue sur le serveur pour la relance. */
+function renderWithin(promise) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((done) => (timer = setTimeout(() => done(STILL_RENDERING), RENDER_WAIT))),
+  ]).finally(() => clearTimeout(timer));
+}
 
 /** Rendus en cours : un ou deux à la fois (Chromium est gourmand), les autres attendent. */
 const RENDER_SLOTS = Math.max(1, num(env.RENDER_CONCURRENCY, 2));
@@ -2015,9 +2479,20 @@ async function renderPageOf(user, page, options) {
       data: String(file.data ?? ""),
     };
   };
+  const key = createHash("sha256").update(JSON.stringify([user.id, input, options])).digest("base64url");
+  const job = renderCached(key, () =>
+    renderQueued(() => renderPage({ staticDir: STATIC_DIR, input, loadFile, ...options })),
+  );
   try {
-    return await renderPage({ staticDir: STATIC_DIR, input, loadFile, ...options });
+    const result = await renderWithin(job);
+    if (result === STILL_RENDERING)
+      throw new HttpError(
+        504,
+        `Le rendu prend plus de ${Math.round(RENDER_WAIT / 1000)} s (premier lancement de Chromium, page longue ou grosses images, ou autres rendus en attente). Il continue sur le serveur : relance render_page avec les mêmes paramètres dans une trentaine de secondes, le résultat sera renvoyé dès qu'il est prêt.`,
+      );
+    return result;
   } catch (err) {
+    if (err instanceof HttpError) throw err;
     if (err instanceof RenderUnavailable) throw new HttpError(503, err.message);
     console.error(err);
     throw new HttpError(

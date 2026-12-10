@@ -16,6 +16,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import * as Y from "yjs";
 import { cleanConfig, type StyleConfig } from "../data/styles";
 import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
+import { applyPatchToBlocks } from "../data/pagePatch";
 import { editsToApply, markApplied, readPendingEdits } from "../data/pendingEdits";
 import { pageLayout, type PageFont, type PageLayout } from "../data/pages";
 import { applyDocStyleChange, readDocStyle } from "../editor/docStyle";
@@ -119,7 +120,9 @@ function pageContent(input: RenderInput) {
   for (const edit of pending ? editsToApply(doc, pending.edits) : []) {
     if (edit.theme !== undefined || edit.style !== undefined)
       applyDocStyleChange(doc, { theme: edit.theme, style: edit.style });
-    if (edit.mode && edit.markdown !== undefined) {
+    if (edit.patch)
+      blocks = applyPatchToBlocks(blocks, edit.patch, (md) => markdownBlocks(ed as never, md, doc) as ExportBlock[]);
+    else if (edit.mode && edit.markdown !== undefined) {
       const added = markdownBlocks(ed as never, edit.markdown, doc) as ExportBlock[];
       const blank =
         blocks.length === 1 && blocks[0].type === "paragraph" && !(blocks[0].content as unknown[] | undefined)?.length;

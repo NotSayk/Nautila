@@ -212,6 +212,8 @@ Chaque étudiant crée son compte depuis l'icône nuage de la barre latérale. R
 | `SCRYPT_CONCURRENCY` | Calculs de mot de passe simultanés | 4 |
 | `CHROMIUM_PATH` | Chromium utilisé par l'outil MCP `render_page` (l'image Docker l'installe) | celui de Playwright |
 | `RENDER_CONCURRENCY` | Rendus `render_page` simultanés (les autres attendent) | 2 |
+| `RENDER_WAIT_MS` | Attente d'un rendu avant de répondre « relance » (le rendu continue et sera renvoyé à la relance) | 45000 |
+| `RENDER_MAX_MB` | Taille maximale d'un PDF ou des images renvoyés par `render_page` | 12 |
 
 Sécurité :
 
@@ -250,12 +252,24 @@ Les deux passent par le serveur de synchronisation, donc demandent un compte.
   du jeton de synchronisation et se révoque depuis la même boîte.
 
 Outils exposés : `search_notes`, `list_pages`, `read_page`, `create_flashcards`, `create_quiz`,
-`create_page`, `update_page`, `render_page`, `list_tasks`, `list_files`, `get_file`.
+`create_page`, `update_page`, `edit_page`, `render_page`, `list_tasks`, `list_files`, `get_file`.
 
 - `read_page` rend la page en Markdown (titres, listes, tableaux, gras, liens). Pour un document en
   feuilles A4, il donne aussi le format, les marges et les sauts de page (`<!-- saut de page -->`).
   Il renvoie aussi le style du document (`style.document` : ce que la page règle, `style.effective` :
   le résultat avec le thème), la liste des thèmes et des polices, et la syntaxe des extensions Markdown.
+- Les images du texte de `read_page` ont une référence stable : `![Légende](nautila-file:<id>)` pour un
+  fichier joint (les images intégrées au document deviennent des fichiers joints), l'adresse pour une
+  image du web. Renvoyer ce texte à `update_page` ne change rien à la page ; une référence inconnue est
+  refusée sans rien modifier.
+- `read_page` renvoie une `version`. `update_page` et `edit_page` acceptent `base_version` : si la page a
+  changé depuis, la modification est refusée (conflit) avec la version actuelle, à relire.
+- `edit_page` corrige des passages : `edits` est une liste de `{ old_text, new_text }`, chaque
+  `old_text` devant apparaître exactement une fois. Tout ou rien : une modification impossible est
+  signalée (laquelle et pourquoi) et rien n'est enregistré. Seuls les blocs touchés sont remplacés ; les
+  autres gardent leurs images, largeurs, dessins et identifiants. Une version d'historique par appel.
+- `list_files` donne pour chaque fichier sa référence, sa date d'ajout et les pages qui l'utilisent
+  (titre, légende) ; avec `page_id`, seulement ceux de cette page.
 - `create_page` et `update_page` acceptent `layout` : `a4`, `a4-landscape` (et `free` pour
   `update_page`).
 - `update_page` remplace le contenu d'une page (`mode: "replace"`) ou y ajoute du texte (`"append"`),

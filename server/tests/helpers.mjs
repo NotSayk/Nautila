@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import zlib from "node:zlib";
 import * as Y from "yjs";
 
 const SERVER = new URL("../index.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -146,4 +147,129 @@ export function docCiting(...fileIds) {
     doc.getXmlFragment("doc").push([el]);
   }
   return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+}
+
+/** Petit PNG (1×1) intégré au document, comme le laissent certains imports. */
+export const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/** Document au format de l'éditeur : un blockContainer (avec son identifiant) par bloc. */
+export function reportDoc(image1 = "nautila-file:f1", image2 = PNG) {
+  const doc = new Y.Doc();
+  const container = (id, content) => {
+    const c = new Y.XmlElement("blockContainer");
+    c.setAttribute("id", id);
+    c.insert(0, [content]);
+    return c;
+  };
+  const textBlock = (name, words, attrs = {}) => {
+    const el = new Y.XmlElement(name);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    const t = new Y.XmlText();
+    t.insert(0, words);
+    el.insert(0, [t]);
+    return el;
+  };
+  const image = (url, caption, width) => {
+    const el = new Y.XmlElement("image");
+    el.setAttribute("url", url);
+    el.setAttribute("caption", caption);
+    el.setAttribute("name", "image.png");
+    if (width) el.setAttribute("previewWidth", width);
+    el.setAttribute("textAlignment", "center");
+    return el;
+  };
+  const group = new Y.XmlElement("blockGroup");
+  group.insert(0, [
+    container("h", textBlock("heading", "Résultats", { level: 1 })),
+    container("i1", image(image1, "Figure 1 : accueil", 400)),
+    container("p", textBlock("paragraph", "Le paragraphe entre deux figures.")),
+    container("i2", image(image2, "Figure 2 : liste", 300)),
+    container("q", textBlock("paragraph", "Conclusion.")),
+  ]);
+  doc.getXmlFragment("doc").insert(0, [group]);
+  // Ce que le Markdown ne montre pas : un dessin, qui doit survivre aux modifications.
+  doc.getArray("ink").push([{ block: "p", points: [1, 2, 3] }]);
+  doc.getMap("sheet").set("layout", "a4");
+  return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+}
+
+/** PNG d'une seule couleur (RGB), pour reconnaître une image dans un rendu. */
+export function solidPng(width, height, [r, g, b]) {
+  const { crc32, deflateSync } = zlib;
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x++) row.set([r, g, b], 1 + x * 3);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** Nombre de pixels d'un PNG (8 bits, RGB ou RGBA) proches d'une couleur. */
+export function countColor(png, [r, g, b], tolerance = 40) {
+  let at = 8;
+  let width = 0;
+  let height = 0;
+  let type = 0;
+  const idat = [];
+  while (at < png.length) {
+    const len = png.readUInt32BE(at);
+    const kind = png.toString("latin1", at + 4, at + 8);
+    const data = png.subarray(at + 8, at + 8 + len);
+    if (kind === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      type = data[9];
+    } else if (kind === "IDAT") idat.push(data);
+    at += 12 + len;
+  }
+  const bpp = type === 6 ? 4 : 3;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * bpp;
+  const prev = Buffer.alloc(stride);
+  const line = Buffer.alloc(stride);
+  let count = 0;
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let i = 0; i < stride; i++) {
+      const left = i >= bpp ? line[i - bpp] : 0;
+      const up = prev[i];
+      const ul = i >= bpp ? prev[i - bpp] : 0;
+      const p = left + up - ul;
+      const pred =
+        filter === 1 ? left
+        : filter === 2 ? up
+        : filter === 3 ? (left + up) >> 1
+        : filter === 4
+          ? Math.abs(p - left) <= Math.abs(p - up) && Math.abs(p - left) <= Math.abs(p - ul)
+            ? left
+            : Math.abs(p - up) <= Math.abs(p - ul)
+              ? up
+              : ul
+          : 0;
+      line[i] = (src[i] + pred) & 255;
+    }
+    for (let x = 0; x < width; x++) {
+      const o = x * bpp;
+      if (Math.abs(line[o] - r) + Math.abs(line[o + 1] - g) + Math.abs(line[o + 2] - b) <= tolerance) count++;
+    }
+    line.copy(prev);
+  }
+  return count;
 }

@@ -219,6 +219,35 @@ export function mergeStyle(base, patch) {
 }
 
 /** Problèmes d'une modification de style (champs inconnus, valeurs du mauvais type) ; liste vide si elle est bonne. */
+/**
+ * Style reçu d'un client MCP qui n'envoie pas les valeurs sous leur type : objet écrit en texte JSON,
+ * nombre ou booléen écrit en texte. Ramené au type attendu quand il est sans ambiguïté ; le reste est
+ * laissé tel quel (et refusé par styleProblems).
+ */
+export function coerceStyle(value, schema = STYLE_SCHEMA) {
+  if (value === null || value === undefined) return value;
+  if (schema.type === "object") {
+    let v = value;
+    if (typeof v === "string" && /^\s*\{/.test(v)) {
+      try {
+        v = JSON.parse(v);
+      } catch {
+        return value;
+      }
+    }
+    if (!obj(v)) return v;
+    return Object.fromEntries(
+      Object.entries(v).map(([k, sub]) => [k, schema.properties?.[k] ? coerceStyle(sub, schema.properties[k]) : sub]),
+    );
+  }
+  if ((schema.type === "number" || schema.type === "integer") && typeof value === "string" && value.trim() !== "") {
+    const n = Number(value.trim().replace(",", "."));
+    return Number.isFinite(n) ? n : value;
+  }
+  if (schema.type === "boolean" && (value === "true" || value === "false")) return value === "true";
+  return value;
+}
+
 export function styleProblems(patch) {
   const problems = [];
   const check = (value, schema, path) => {

@@ -12,7 +12,7 @@ WORKDIR /srv
 RUN apk add --no-cache chromium ttf-dejavu
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && mkdir /data && chown node:node /data
-COPY server/index.mjs server/render.mjs server/docstyle.mjs ./
+COPY server/index.mjs server/render.mjs server/docstyle.mjs server/pagePatch.mjs ./
 COPY --from=web /app/dist ./public
 ENV STATIC_DIR=/srv/public DATA_FILE=/data/nautila.db PORT=8787 NODE_NO_WARNINGS=1 CHROMIUM_PATH=/usr/bin/chromium-browser
 VOLUME /data

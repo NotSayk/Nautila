@@ -73,6 +73,7 @@ import {
   type PendingEdit,
 } from "../data/pendingEdits";
 import { snapshot } from "../data/versions";
+import { blockUrl, resolveBlockRefs, type PatchOp } from "../data/pagePatch";
 import { writeDocLayout } from "./sheetSettings";
 import { useT } from "../i18n";
 import { useStore } from "../store";
@@ -122,6 +123,35 @@ function releaseDoc(doc: Y.Doc, awareness: Awareness, onDestroy?: () => void) {
  */
 type LiveDoc = { initial: string | null; doc: Y.Doc; awareness: Awareness; mounted: number };
 const liveDocs = new Map<string, LiveDoc>();
+
+/**
+ * Opérations sur les blocs demandées par un connecteur IA (voir data/pagePatch.ts) : seuls les blocs
+ * visés sont remplacés, les autres restent tels quels (dessins, largeurs, identifiants compris).
+ */
+function applyPatch(editor: NautilaEditor, ops: PatchOp[], doc: Y.Doc) {
+  // Adresses des images désignées par leur bloc, relevées avant que leurs blocs ne soient retirés.
+  const before = editor.document as never as Parameters<typeof blockUrl>[0];
+  editor.transact(() => {
+    for (const op of ops) {
+      const blocks = op.markdown.trim()
+        ? (resolveBlockRefs(markdownBlocks(editor, op.markdown, doc), (id) => blockUrl(before, id)) as never[])
+        : [];
+      const existing = op.remove.filter((id) => editor.getBlock(id));
+      if (existing.length) {
+        if (blocks.length) editor.replaceBlocks(existing, blocks);
+        else editor.removeBlocks(existing);
+        continue;
+      }
+      if (!blocks.length) continue;
+      // Après le bloc `after` (au début s'il est null ; à la fin s'il a disparu entre-temps).
+      const ref = op.after ? editor.getBlock(op.after) : undefined;
+      const now = editor.document;
+      if (ref) editor.insertBlocks(blocks, ref, "after");
+      else if (op.after === null && now.length) editor.insertBlocks(blocks, now[0], "before");
+      else if (now.length) editor.insertBlocks(blocks, now[now.length - 1], "after");
+    }
+  });
+}
 
 /** Entrées regroupées (ordre du premier élément de chaque groupe) : un groupe n'apparaît qu'une fois. */
 function byGroup<T extends { group?: string }>(items: T[]): T[] {
@@ -500,18 +530,19 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       pendingEdits.delete(pageId);
       if (!todo.length) return;
       const current = editorRef.current;
-      // Version gardée juste avant : la modification se défait depuis l'historique de la page.
-      try {
-        void snapshot(pageId, toBase64(Y.encodeStateAsUpdate(doc)), extract(current.document as never).body, true);
-      } catch {
-        /* historique indisponible : la modification est faite quand même */
-      }
       separateHistory(current);
       for (const edit of todo) {
+        // Version gardée juste avant chaque modification : elle se défait depuis l'historique de la page.
+        try {
+          void snapshot(pageId, toBase64(Y.encodeStateAsUpdate(doc)), extract(current.document as never).body, true);
+        } catch {
+          /* historique indisponible : la modification est faite quand même */
+        }
         // Style d'abord : les largeurs d'image en pourcentage suivent les nouvelles marges.
         if (edit.theme !== undefined || edit.style !== undefined)
           applyDocStyleChange(doc, { theme: edit.theme, style: edit.style });
-        if (edit.mode && edit.markdown !== undefined) {
+        if (edit.patch) applyPatch(current, edit.patch, doc);
+        else if (edit.mode && edit.markdown !== undefined) {
           const blocks = markdownBlocks(current, edit.markdown, doc);
           const all = current.document;
           const last = all[all.length - 1];
