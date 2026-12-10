@@ -785,7 +785,7 @@ function push(client, frame) {
   if (client.closed) return;
   client.res.write(frame);
   // Coupé net : avec une simple fin de réponse, les données en attente resteraient en mémoire.
-  if (client.res.writableLength > STREAM_BUFFER) client.close(true);
+  if (client.res.writableLength > (client.limit ?? STREAM_BUFFER)) client.close(true);
 }
 
 /** Ferme les flux dont le jeton n'existe plus (déconnexion, mot de passe changé, jeton révoqué ou expiré). */
@@ -945,7 +945,13 @@ function shareStream(room, req, res, auth, role, headers) {
   };
   const state = Buffer.from(Y.encodeStateAsUpdate(room.doc)).toString("base64");
   room.clients.set(conn, client);
-  push(client, `data: ${JSON.stringify({ type: "sync", conn, update: state, peers: room.clients.size, role })}\n\n`);
+  const sync = `data: ${JSON.stringify({ type: "sync", conn, update: state, peers: room.clients.size, role })}\n\n`;
+  // Le document entier part d'un coup : il ne compte pas dans la limite d'attente, sinon une page
+  // de plus de STREAM_BUFFER serait coupée dès l'ouverture. La limite normale revient une fois envoyé.
+  client.limit = STREAM_BUFFER + Buffer.byteLength(sync);
+  push(client, sync);
+  if (!res.writableNeedDrain) client.limit = STREAM_BUFFER;
+  else res.once("drain", () => (client.limit = STREAM_BUFFER));
   broadcast(room, conn, { type: "peers", peers: room.clients.size });
   // Battement : garde la connexion ouverte et revérifie le jeton (révoqué ou expiré entre-temps).
   beat = setInterval(() => (tokenAlive(hash) ? push(client, ": ping\n\n") : client.close()), 25_000);

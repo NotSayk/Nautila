@@ -408,6 +408,23 @@ describe("sécurité", () => {
     watcher.close();
     sock.destroy();
   });
+
+  it("garde ouvert le flux d'une page partagée de plus de 1 Mo", async () => {
+    const owner = await register(base, "gros");
+    const ydoc = textUpdate("x".repeat(1_500_000));
+    const { json: share } = await call(base, "/api/share", { token: owner, body: { title: "Gros", ydoc } });
+    const stream = openStream(base, share.id, owner);
+    await stream.ready;
+    assert.equal(stream.status, 200);
+    assert.equal(stream.frames[0]?.type, "sync");
+    assert.equal(stream.frames[0].update.length, ydoc.length);
+    await wait(300);
+    assert.equal(stream.ended, false);
+    // Le flux reste vivant : une modification arrive encore.
+    await call(base, `/api/share/${share.id}/update`, { token: owner, body: { update: textUpdate("y") } });
+    assert.ok(await until(() => stream.frames.some((f) => f.type === "update")));
+    stream.close();
+  });
 });
 
 describe("politique de sécurité de l'application web", () => {
