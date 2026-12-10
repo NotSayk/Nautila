@@ -138,6 +138,32 @@ export function planPatch(chunks, newText) {
   return ops;
 }
 
+/**
+ * Bilan d'une modification, bloc par bloc (titres, paragraphes, éléments de liste, images…, les
+ * sous-blocs compris) : `kept` blocs inchangés, `replaced` blocs dont le texte ou le type a changé
+ * (un titre « #### X » devenu « **X** » compte), `added` et `removed` blocs ajoutés et supprimés.
+ * Entre deux blocs gardés, les blocs retirés et ajoutés s'appairent dans l'ordre : autant de
+ * remplacements que le plus petit des deux nombres, le reste en ajouts ou suppressions.
+ */
+export function blockChanges(oldText, newText) {
+  const a = splitUnits(oldText);
+  const b = splitUnits(newText);
+  const pairs = commonPairs(a, b);
+  const counts = { kept: pairs.length, replaced: 0, added: 0, removed: 0 };
+  let i = -1;
+  let j = -1;
+  for (const [pi, pj] of [...pairs, [a.length, b.length]]) {
+    const gone = pi - i - 1;
+    const come = pj - j - 1;
+    counts.replaced += Math.min(gone, come);
+    counts.removed += Math.max(0, gone - come);
+    counts.added += Math.max(0, come - gone);
+    i = pi;
+    j = pj;
+  }
+  return counts;
+}
+
 /** Nombre d'occurrences de `needle` dans `text` (sans chevauchement). */
 function occurrences(text, needle) {
   let count = 0;

@@ -2,7 +2,66 @@
 //   cd server && npm test
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import * as Y from "yjs";
 import { PASSWORD, PNG, call, fileRow, reportDoc, start } from "./helpers.mjs";
+
+/**
+ * Document dont les 22 titres de niveau 4 sont des sous-blocs de 4 titres de premier niveau, avec un
+ * sommaire à options, un titre hors sommaire, un tableau à largeur choisie et une image à ajuster.
+ */
+function nestedDoc() {
+  const doc = new Y.Doc();
+  const el = (name, attrs = {}, text) => {
+    const e = new Y.XmlElement(name);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text !== undefined) {
+      const t = new Y.XmlText();
+      t.insert(0, text);
+      e.insert(0, [t]);
+    }
+    return e;
+  };
+  const container = (id, content, kids = []) => {
+    const c = el("blockContainer", { id });
+    c.insert(0, [content]);
+    if (kids.length) {
+      const g = el("blockGroup");
+      g.insert(0, kids);
+      c.insert(1, [g]);
+    }
+    return c;
+  };
+  const cell = (text, width) => {
+    const c = el("tableCell", { colwidth: [width] });
+    c.insert(0, [el("tableParagraph", {}, text)]);
+    return c;
+  };
+  const row = (...cells) => {
+    const r = el("tableRow");
+    r.insert(0, cells);
+    return r;
+  };
+  const table = el("table", { tableWidth: 100 });
+  table.insert(0, [row(cell("A", 300), cell("B", 90), cell("C", 210)), row(cell("1", 300), cell("2", 90), cell("3", 210))]);
+  const group = el("blockGroup");
+  let n = 0;
+  group.insert(0, [
+    container("toc", el("toc", { minLevel: 1, maxLevel: 2, title: "Table des matières" })),
+    container("hx", el("heading", { level: 2, tocExclude: true }, "Remerciements")),
+    container("tb", table),
+    container("im", el("image", { url: "https://exemple.fr/a.png", caption: "Schéma", fit: 70, defer: true })),
+    ...Array.from({ length: 4 }, (_, k) =>
+      container(
+        `s${k}`,
+        el("heading", { level: 2 }, `Partie ${k}`),
+        Array.from({ length: k < 2 ? 6 : 5 }, () => container(`t${n}`, el("heading", { level: 4 }, `Point ${n++}`))),
+      ),
+    ),
+  ]);
+  doc.getXmlFragment("doc").insert(0, [group]);
+  doc.getMap("sheet").set("layout", "a4");
+  return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+}
 
 describe("modification des pages avec images (MCP)", () => {
   let srv;
@@ -105,7 +164,7 @@ describe("modification des pages avec images (MCP)", () => {
       edits: [{ old_text: "entre deux figures", new_text: "entre les deux captures" }],
     });
     assert.notEqual(first.version, read.version);
-    assert.deepEqual(first.blocks, { kept: 4, replaced: 1 });
+    assert.deepEqual(first.blocks, { kept: 4, replaced: 1, added: 0, removed: 0 });
     let data = await record("pages", "r3");
     assert.deepEqual(pending(data).edits[0].patch, [
       { remove: ["p"], after: "i1", markdown: "Le paragraphe entre les deux captures." },
@@ -223,5 +282,27 @@ describe("modification des pages avec images (MCP)", () => {
     assert.ok(done.version);
     const edit = pending(await record("pages", "r8")).edits[0];
     assert.deepEqual(edit.style, { fontSize: 11, footer: { center: "{page}" } });
+  });
+
+  it("read_page rend les options de mise en page, et edit_page compte chaque bloc changé", async () => {
+    await putPage("n1", { ydoc: nestedDoc() });
+    const read = await tool("read_page", { page_id: "n1" });
+    assert.ok(read.text.startsWith('<!-- sommaire: niveaux 1-2, titre "Table des matières" -->\n\n'), read.text);
+    assert.match(read.text, /<!-- hors sommaire -->\n## Remerciements/);
+    assert.match(read.text, /<!-- tableau: largeur 100%, colonnes 50% 15% 35% -->\n\| A \| B \| C \|/);
+    assert.match(read.text, /<!-- image: ajuster 70%, flottante -->\n!\[Schéma\]/);
+    assert.equal(read.text.match(/#### Point/g).length, 22);
+
+    // Les 22 titres de niveau 4 deviennent des paragraphes en gras, en un seul appel.
+    const edits = Array.from({ length: 22 }, (_, i) => ({ old_text: `#### Point ${i}\n`, new_text: `**Point ${i}**\n` }));
+    edits[21] = { old_text: "#### Point 21", new_text: "**Point 21**" };
+    const done = await tool("edit_page", { page_id: "n1", base_version: read.version, edits });
+    assert.deepEqual(done.blocks, { kept: 8, replaced: 22, added: 0, removed: 0 });
+    const reread = await tool("read_page", { page_id: "n1" });
+    assert.equal(reread.text.match(/\*\*Point \d+\*\*/g).length, 22);
+    assert.ok(!reread.text.includes("####"));
+    // Les blocs de premier niveau qui les contenaient sont remplacés, les autres gardés.
+    const patch = pending(await record("pages", "n1")).edits[0].patch;
+    assert.deepEqual(patch.flatMap((op) => op.remove).sort(), ["s0", "s1", "s2", "s3"]);
   });
 });

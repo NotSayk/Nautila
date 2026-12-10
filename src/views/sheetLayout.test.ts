@@ -65,6 +65,16 @@ describe("pagination des feuilles", () => {
     expect(paginate([block("br", 0, 2, { kind: "pageBreak" }), block("a", 2, 50)], [A]).pages).toHaveLength(1);
   });
 
+  it("Titre 1 « auto » : nouvelle feuille seulement si la feuille est remplie à plus de 60 %", () => {
+    const at = (fill: number) =>
+      where(paginate([block("a", 0, fill), block("h", fill, 40, { autoBreak: 0.6, keepWithNext: true }), block("p", fill + 40, 40)], [A]), "h");
+    // 800 px de texte par feuille : 500 px, c'est moins de 60 % ; 600 px, plus.
+    expect(at(450)).toEqual([0, 0, 450]);
+    expect(at(500)).toEqual([1, 0, 0]);
+    // En haut d'une feuille, rien ne change.
+    expect(where(paginate([block("h", 0, 40, { autoBreak: 0.6 })], [A]), "h")).toEqual([0, 0, 0]);
+  });
+
   it("ne laisse pas un titre seul en bas de feuille", () => {
     const r = paginate(
       [block("a", 0, 740), block("h", 740, 40, { keepWithNext: true }), block("p", 780, 100)],

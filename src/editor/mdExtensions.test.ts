@@ -9,6 +9,13 @@ const parse = (md: string): LooseBlock[] =>
     .map((line) => {
       const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(line.trim());
       if (img) return { type: "image", props: { url: img[2], name: img[1], caption: "" } };
+      const heading = /^(#{1,6}) (.*)$/.exec(line.trim());
+      if (heading)
+        return { type: "heading", props: { level: heading[1].length }, content: [{ type: "text", text: heading[2], styles: {} }] };
+      if (line.trim().startsWith("|")) {
+        const cells = line.trim().slice(1, -1).split("|");
+        return { type: "table", props: {}, content: { type: "tableContent", columnWidths: cells.map(() => undefined), rows: [{ cells }] } };
+      }
       return { type: "paragraph", props: {}, content: [{ type: "text", text: line.trim(), styles: {} }] };
     });
 
@@ -86,5 +93,53 @@ describe("extensions Markdown de mise en page", () => {
     const [first, second] = blocksWithExtensions(md, parse, 600);
     expect(first.props).toMatchObject({ previewWidth: 300, textAlignment: "center", caption: "Schéma du montage" });
     expect(second.props?.previewWidth).toBeUndefined();
+  });
+
+  it("lit les options du sommaire : niveaux, profondeur, titre (français ou anglais)", () => {
+    const toc = (md: string) => blocksWithExtensions(md, parse).map((b) => [b.type, b.props ?? null]);
+    expect(toc("<!-- sommaire: niveaux 1-2 -->")).toEqual([["toc", { minLevel: 1, maxLevel: 2 }]]);
+    expect(toc("<!-- sommaire: profondeur 3 -->")).toEqual([["toc", { maxLevel: 3 }]]);
+    expect(toc("<!-- toc: depth 2 -->")).toEqual([["toc", { maxLevel: 2 }]]);
+    expect(toc("<!-- table of contents: levels 2-3 -->")).toEqual([["toc", { minLevel: 2, maxLevel: 3 }]]);
+    expect(toc('<!-- sommaire: titre "Table des matières", niveaux 1-2 -->')).toEqual([
+      ["toc", { minLevel: 1, maxLevel: 2, title: "Table des matières" }],
+    ]);
+    expect(toc("<!-- sommaire: titre « Plan » -->")).toEqual([["toc", { title: "Plan" }]]);
+    // Option inconnue : le commentaire reste un commentaire.
+    expect(toc("<!-- sommaire: couleur rouge -->").map(([type]) => type)).not.toContain("toc");
+  });
+
+  it("exclut du sommaire le titre qui suit « hors sommaire »", () => {
+    const blocks = blocksWithExtensions("<!-- hors sommaire -->\n# Remerciements\n\n# Introduction\n\n<!-- no toc -->\n## Annexe", parse);
+    expect(blocks.map((b) => [b.content && (b.content as { text: string }[])[0].text, b.props?.tocExclude ?? false])).toEqual([
+      ["Remerciements", true],
+      ["Introduction", false],
+      ["Annexe", true],
+    ]);
+  });
+
+  it("règle la largeur et les colonnes du tableau suivant", () => {
+    const md = "<!-- tableau: largeur 100%, colonnes 50% 15% 35% -->\n|a|b|c|\n\n<!-- table: width 60% -->\n|d|e|\n\n|f|g|";
+    const [first, second, third] = blocksWithExtensions(md, parse, 600);
+    expect(first.props).toMatchObject({ tableWidth: 100 });
+    expect((first.content as { columnWidths: number[] }).columnWidths).toEqual([300, 90, 210]);
+    expect(second.props).toMatchObject({ tableWidth: 60 });
+    expect(third.props?.tableWidth).toBeUndefined();
+    // « largeur pleine », et des colonnes seules : pleine largeur.
+    const [full] = blocksWithExtensions("<!-- tableau: largeur pleine -->\n|a|b|", parse, 600);
+    expect(full.props?.tableWidth).toBe(100);
+    const [cols] = blocksWithExtensions("<!-- tableau: colonnes 1 3 -->\n|a|b|", parse, 600);
+    expect(cols.props?.tableWidth).toBe(100);
+    expect((cols.content as { columnWidths: number[] }).columnWidths).toEqual([150, 450]);
+  });
+
+  it("lit « ajuster » (largeur minimale) et « flottante » sur une image", () => {
+    const md =
+      "<!-- image: largeur 100%, centre, ajuster 70% -->\n![](https://exemple.fr/a.png)\n\n<!-- image: fit -->\n![](https://exemple.fr/b.png)\n\n<!-- image: flottante -->\n![](https://exemple.fr/c.png)";
+    const [a, b, c] = blocksWithExtensions(md, parse, 600);
+    expect(a.props).toMatchObject({ previewWidth: 600, textAlignment: "center", fit: 70 });
+    expect(b.props).toMatchObject({ fit: 50 });
+    expect(c.props).toMatchObject({ defer: true });
+    expect(c.props?.fit).toBeUndefined();
   });
 });

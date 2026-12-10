@@ -11,7 +11,12 @@
  *   <!-- align: centre --> … <!-- /align -->      aligne tous les blocs entre les deux
  *   <!-- espace: 2cm -->                          espace vertical (mm, cm, pt, px, in)
  *   <!-- image: largeur 60%, centre -->           largeur et alignement de l'image suivante
+ *   <!-- image: largeur 100%, ajuster 70% -->     réduite (jusqu'à 70 %) pour tenir en bas de page
+ *   <!-- image: flottante -->                     les paragraphes suivants remplissent d'abord la page
  *   <!-- sommaire -->                             sommaire (aussi [sommaire], [toc])
+ *   <!-- sommaire: niveaux 1-2, titre "Table des matières" -->   niveaux retenus et titre propre
+ *   <!-- hors sommaire -->                        le titre suivant n'entre pas au sommaire
+ *   <!-- tableau: largeur 100%, colonnes 50% 15% 35% -->        largeur du tableau suivant et de ses colonnes
  *   <!-- table des figures -->                    liste des images légendées
  *   <!-- nouvelle section : paysage, 2 colonnes --> saut de section
  *
@@ -23,14 +28,38 @@ export type Align = "left" | "center" | "right" | "justify";
 /** Bloc produit directement par une extension. */
 export type ExtBlock =
   | { type: "pageBreak" }
-  | { type: "toc" }
+  | { type: "toc"; props?: TocOptions }
   | { type: "figures" }
   | { type: "spacer"; props: { height: number } }
   | { type: "sectionBreak"; props: { orientation: "" | "portrait" | "landscape"; columns: 1 | 2 } }
   | { type: "coverPage"; props: Record<string, string> };
 
+/** Options du sommaire : niveaux retenus (de minLevel à maxLevel), titre affiché au-dessus. */
+export type TocOptions = { minLevel?: number; maxLevel?: number; title?: string };
+
+/** Niveaux d'un sommaire (options du bloc) ; null : ceux du style du document (voir docStyleCss). */
+export function tocRange(props: Record<string, unknown> | undefined): { min: number; max: number } | null {
+  const min = Math.min(6, Math.max(1, Math.round(Number(props?.minLevel) || 1)));
+  const max = Math.round(Number(props?.maxLevel) || 0);
+  if (!max && min === 1) return null;
+  return { min, max: max ? Math.max(min, Math.min(6, max)) : 6 };
+}
+
 /** Réglages d'un bloc à venir. */
-export type BlockAttrs = { align?: Align; width?: { value: number; unit: "%" | "mm" | "px" } };
+export type BlockAttrs = {
+  align?: Align;
+  width?: { value: number; unit: "%" | "mm" | "px" };
+  /** Image : réduite jusqu'à cette largeur (% de la largeur du texte) pour tenir dans la place restante. */
+  fit?: number;
+  /** Image : les paragraphes qui suivent remplissent d'abord la page, l'image vient après. */
+  defer?: boolean;
+  /** Titre : absent du sommaire. */
+  tocExclude?: boolean;
+  /** Tableau : largeur (% de la largeur du texte). */
+  tableWidth?: number;
+  /** Tableau : parts de chaque colonne (en %, ramenées à 100). */
+  columns?: number[];
+};
 
 export type Piece =
   | { kind: "md"; text: string }
@@ -118,11 +147,32 @@ function parseCover(body: string): ExtBlock {
   return { type: "coverPage", props };
 }
 
+/** Largeur minimale d'une image réduite pour tenir en bas de page, faute de valeur donnée (%). */
+export const DEFAULT_FIT = 50;
+
+const FIT_WORDS = /^(ajuster|ajustee?|reduire|reduite|fit|shrink|shrink-?to-?fit)$/;
+const DEFER_WORDS = /^(flottante?|flotter|differee?|floating|deferred|defer)$/;
+
 function parseImageAttrs(text: string): BlockAttrs {
   const attrs: BlockAttrs = {};
-  for (const raw of fold(text).split(/[,;\s]+/)) {
-    const token = raw.replace(/^(largeur|width|taille|size|align|alignement)=?/, "");
+  const tokens = fold(text)
+    .replace(/(ajuster|fit)\s*[:=]\s*/g, "$1 ")
+    .split(/[,;\s]+/)
+    .filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].replace(/^(largeur|width|taille|size|align|alignement)=?/, "");
     if (!token) continue;
+    if (FIT_WORDS.test(token)) {
+      // « ajuster 70% » : largeur minimale ; « ajuster » seul : DEFAULT_FIT.
+      const pct = /^(\d+(?:\.\d+)?)%?$/.exec(tokens[i + 1] ?? "");
+      attrs.fit = pct ? Math.min(100, Math.max(5, Number(pct[1]))) : DEFAULT_FIT;
+      if (pct) i++;
+      continue;
+    }
+    if (DEFER_WORDS.test(token)) {
+      attrs.defer = true;
+      continue;
+    }
     if (ALIGNS[token]) attrs.align = ALIGNS[token];
     const pct = /^(\d+(?:\.\d+)?)%$/.exec(token);
     if (pct) attrs.width = { value: Math.min(100, Math.max(5, Number(pct[1]))), unit: "%" };
@@ -138,12 +188,87 @@ function parseImageAttrs(text: string): BlockAttrs {
   return attrs;
 }
 
+/**
+ * Options du sommaire (« niveaux 1-2 », « profondeur 3 », « titre "Table des matières" ») ; null si
+ * le texte en contient d'autres. `raw` garde la casse et les accents du titre.
+ */
+export function parseTocOptions(raw: string): TocOptions | null {
+  const options: TocOptions = {};
+  const quoted = /(?:titre|title|intitule)\s*[:=]?\s*(?:"([^"]*)"|«\s*([^»]*?)\s*»|“([^”]*)”|'([^']*)')/i.exec(raw);
+  let rest = raw;
+  if (quoted) {
+    const title = (quoted[1] ?? quoted[2] ?? quoted[3] ?? quoted[4] ?? "").trim();
+    if (title) options.title = title.slice(0, 200);
+    rest = raw.slice(0, quoted.index) + raw.slice(quoted.index + quoted[0].length);
+  }
+  for (const part of fold(rest).split(/[,;]+/)) {
+    const p = part.trim();
+    if (!p) continue;
+    let m = /^(?:niveaux?|levels?)\s*[:=]?\s*([1-6])\s*(?:-|–|a|à|to|\.\.)\s*([1-6])$/.exec(p);
+    if (m) {
+      const [a, b] = [Number(m[1]), Number(m[2])].sort((x, y) => x - y);
+      options.minLevel = a;
+      options.maxLevel = b;
+      continue;
+    }
+    m = /^(?:niveaux?|levels?)\s*[:=]?\s*([1-6])$/.exec(p);
+    if (m) {
+      options.minLevel = 1;
+      options.maxLevel = Number(m[1]);
+      continue;
+    }
+    m = /^(?:profondeur|depth|max(?:imum)?|jusqu'?au niveau|up to level)\s*[:=]?\s*([1-6])$/.exec(p);
+    if (m) {
+      options.maxLevel = Number(m[1]);
+      continue;
+    }
+    return null;
+  }
+  return options;
+}
+
+/** Réglages d'un tableau (« largeur 100%, colonnes 50% 15% 35% ») ; null si rien n'est reconnu. */
+function parseTableAttrs(text: string): BlockAttrs | null {
+  const attrs: BlockAttrs = {};
+  for (const part of fold(text).split(/[,;]+/)) {
+    const p = part.trim();
+    if (!p) continue;
+    let m = /^(?:largeur|width)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*%?$/.exec(p);
+    if (m) {
+      attrs.tableWidth = Math.min(100, Math.max(10, Number(m[1].replace(",", "."))));
+      continue;
+    }
+    if (/^(?:largeur|width)\s*[:=]?\s*(pleine|totale|full|page)$/.test(p)) {
+      attrs.tableWidth = 100;
+      continue;
+    }
+    m = /^(?:colonnes|columns|cols)\s*[:=]?\s*(.+)$/.exec(p);
+    if (m) {
+      const shares = m[1].split(/[\s/|]+/).filter(Boolean);
+      const values = shares.map((v) => /^(\d+(?:[.,]\d+)?)%?$/.exec(v)?.[1]).map((v) => Number(v?.replace(",", ".")));
+      if (!values.length || values.some((v) => !Number.isFinite(v) || v <= 0)) return null;
+      attrs.columns = values.slice(0, 50);
+      continue;
+    }
+    return null;
+  }
+  if (attrs.columns && attrs.tableWidth === undefined) attrs.tableWidth = 100;
+  return attrs.tableWidth !== undefined ? attrs : null;
+}
+
 /** Commentaire d'une seule ligne reconnu : ce qu'il devient ; null s'il n'est pas une extension. */
 function directive(inner: string, hasEnd: () => boolean): Piece | null {
   const text = fold(inner);
   if (/^(saut de page|page ?break|new ?page)$/.test(text)) return { kind: "block", block: { type: "pageBreak" } };
   if (/^(sommaire|table des matieres|toc|table of contents)$/.test(text))
     return { kind: "block", block: { type: "toc" } };
+  const toc = /^\s*(?:sommaire|table des mati[eè]res|toc|table of contents)\s*[:=]\s*(.+)$/i.exec(inner);
+  if (toc) {
+    const options = parseTocOptions(toc[1]);
+    if (options) return { kind: "block", block: Object.keys(options).length ? { type: "toc", props: options } : { type: "toc" } };
+  }
+  if (/^(hors[ -]sommaire|pas (dans le|au) sommaire|sans sommaire|no ?toc|not in toc|exclude from toc|hors toc)$/.test(text))
+    return { kind: "attrs", attrs: { tocExclude: true }, range: false };
   if (/^(table des figures|liste des figures|figures|list of figures)$/.test(text))
     return { kind: "block", block: { type: "figures" } };
   if (/^\/\s*(align|aligner|alignement)$|^fin (align|alignement)$|^end ?align$/.test(text)) return { kind: "end" };
@@ -156,6 +281,11 @@ function directive(inner: string, hasEnd: () => boolean): Piece | null {
   }
   m = /^(?:image|img|figure)\s*[:=]\s*(.+)$/.exec(text);
   if (m) return { kind: "attrs", attrs: parseImageAttrs(m[1]), range: false };
+  m = /^(?:tableau|table)\s*[:=]\s*(.+)$/.exec(text);
+  if (m) {
+    const attrs = parseTableAttrs(m[1]);
+    return attrs ? { kind: "attrs", attrs, range: false } : null;
+  }
   m = /^(?:nouvelle section|new section|section)\s*:?\s*(.*)$/.exec(text);
   if (m) {
     const orientation = /paysage|landscape/.test(m[1]) ? "landscape" : /portrait/.test(m[1]) ? "portrait" : "";
@@ -265,6 +395,23 @@ function applyAttrs(block: LooseBlock, attrs: BlockAttrs, contentWidth: number) 
     const w = attrs.width;
     const px = w.unit === "%" ? (contentWidth * w.value) / 100 : w.unit === "mm" ? (w.value * 96) / 25.4 : w.value;
     props.previewWidth = Math.max(16, Math.min(Math.round(contentWidth), Math.round(px)));
+  }
+  if (block.type === "image") {
+    if (attrs.fit) props.fit = attrs.fit;
+    if (attrs.defer) props.defer = true;
+  }
+  if (attrs.tocExclude && block.type === "heading") props.tocExclude = true;
+  if (attrs.tableWidth && block.type === "table") {
+    props.tableWidth = attrs.tableWidth;
+    // Largeurs des colonnes en pixels (celles de l'éditeur), tirées des parts demandées.
+    const content = block.content as { type?: string; columnWidths?: unknown[]; rows?: { cells?: unknown[] }[] };
+    const count = content?.rows?.[0]?.cells?.length ?? 0;
+    if (attrs.columns && content?.type === "tableContent" && count) {
+      const shares = Array.from({ length: count }, (_, i) => attrs.columns![i] ?? attrs.columns![attrs.columns!.length - 1]);
+      const total = shares.reduce((a, b) => a + b, 0);
+      const width = (contentWidth * attrs.tableWidth) / 100;
+      block.content = { ...content, columnWidths: shares.map((v) => Math.max(20, Math.round((width * v) / total))) };
+    }
   }
   block.props = props;
 }

@@ -1,7 +1,7 @@
 // Modifications ciblées d'une page (pagePatch.mjs) : découpage, comparaison bloc par bloc, remplacements.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyTextEdits, planPatch, splitUnits } from "../pagePatch.mjs";
+import { applyTextEdits, blockChanges, planPatch, splitUnits } from "../pagePatch.mjs";
 
 const chunks = [
   { id: "h", text: "# Titre" },
@@ -83,5 +83,47 @@ describe("pagePatch", () => {
     assert.throws(() => applyTextEdits("a", [{ old_text: "", new_text: "x" }]), /non vide/);
     assert.throws(() => applyTextEdits("a", []), /liste non vide/);
     assert.equal(applyTextEdits("a b", [{ old_text: " b", new_text: "" }]), "a");
+  });
+
+  it("compte les blocs remplacés un par un, sous-blocs compris", () => {
+    // 22 titres « #### X » rangés sous 4 blocs de premier niveau, devenus « **X** » d'un seul coup.
+    const nested = Array.from({ length: 4 }, (_, k) => ({
+      id: `s${k}`,
+      text: [`## Partie ${k}`, ...Array.from({ length: k < 2 ? 6 : 5 }, (_, i) => `  #### Point ${k}.${i}`)].join("\n\n"),
+    }));
+    const before = nested.map((c) => c.text).join("\n\n");
+    const after = before.replace(/#### (Point [\d.]+)/g, "**$1**");
+    assert.equal(before.match(/####/g).length, 22);
+    assert.deepEqual(blockChanges(before, after), { kept: 4, replaced: 22, added: 0, removed: 0 });
+    // Les opérations remplacent bien les 4 blocs de premier niveau qui les contiennent.
+    assert.equal(planPatch(nested, after).reduce((n, op) => n + op.remove.length, 0), 4);
+    assert.deepEqual(blockChanges(full, full), { kept: 5, replaced: 0, added: 0, removed: 0 });
+    assert.deepEqual(blockChanges(full, `${full}\n\nFin\n\nFin bis`), { kept: 5, replaced: 0, added: 2, removed: 0 });
+    assert.deepEqual(blockChanges(full, full.replace("Paragraphe entre deux images.\n\n", "")), {
+      kept: 4,
+      replaced: 0,
+      added: 0,
+      removed: 1,
+    });
+  });
+
+  it("enregistre un changement de type même quand le texte affiché est le même", () => {
+    const blocks = [
+      { id: "a", text: "#### Méthode" },
+      { id: "b", text: "**Résultats**" },
+      { id: "c", text: "Texte." },
+    ];
+    const text = blocks.map((c) => c.text).join("\n\n");
+    // Titre → paragraphe en gras, et paragraphe → titre.
+    const swapped = "**Méthode**\n\n#### Résultats\n\nTexte.";
+    assert.deepEqual(planPatch(blocks, swapped), [
+      { remove: ["a"], after: null, markdown: "**Méthode**" },
+      { remove: ["b"], after: "a", markdown: "#### Résultats" },
+    ]);
+    assert.deepEqual(blockChanges(text, swapped), { kept: 1, replaced: 2, added: 0, removed: 0 });
+    // Niveau de titre changé : un changement aussi.
+    assert.deepEqual(planPatch(blocks, text.replace("####", "##")), [
+      { remove: ["a"], after: null, markdown: "## Méthode" },
+    ]);
   });
 });

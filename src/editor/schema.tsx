@@ -25,6 +25,7 @@ import { Bibliography, Cite, SyncedBlock } from "./extras";
 import { AudioNote, PdfBlock, Sketch } from "./media";
 import { CoverPage, Spacer } from "./layoutBlocks";
 import { Footnote, PageBreak, SectionBreak } from "./pageFlow";
+import { tocRange } from "./mdExtensions";
 import { FontSizeStyle, FontStyle } from "./textStyles";
 
 function renderLatex(latex: string, displayMode: boolean) {
@@ -210,7 +211,14 @@ codeBlock.implementation.render = function (block, editor) {
 // autour). Rotation et rognage produisent une nouvelle image (voir ImageTools.tsx).
 type ImageConfig = ReturnType<Extract<typeof createImageBlockConfig, (options: never) => unknown>>;
 const imageConfig = (createImageBlockConfig as (options: object) => ImageConfig)({});
-const imagePropSchema = { ...imageConfig.propSchema, float: { default: "" } } as const;
+// « fit » : largeur minimale (% du texte) à laquelle l'image peut être réduite pour tenir en bas de
+// page ; « defer » : les paragraphes suivants remplissent d'abord la page (voir export/printLayout.ts).
+const imagePropSchema = {
+  ...imageConfig.propSchema,
+  float: { default: "" },
+  fit: { default: 0 },
+  defer: { default: false },
+} as const;
 /* eslint-disable @typescript-eslint/no-explicit-any -- les fonctions de BlockNote sont typées pour son image d'origine */
 const ImageBlock = createBlockSpec(
   { type: "image" as const, propSchema: imagePropSchema, content: "none" as const },
@@ -261,9 +269,10 @@ const Callout = createReactBlockSpec(
 
 type Heading = { id: string; level: number; text: string };
 
+/** Titres du sommaire (sans ceux marqués « hors sommaire »). */
 function collectHeadings(blocks: any[], out: Heading[] = []): Heading[] {
   for (const b of blocks) {
-    if (b.type === "heading" && Array.isArray(b.content)) {
+    if (b.type === "heading" && Array.isArray(b.content) && !b.props?.tocExclude) {
       const text = b.content.map((c: any) => (c.type === "text" ? c.text : "")).join("");
       if (text.trim()) out.push({ id: b.id, level: b.props.level, text });
     }
@@ -331,21 +340,34 @@ const FigureList = createReactBlockSpec(
   },
 );
 
+/**
+ * Sommaire. `minLevel`/`maxLevel` : niveaux retenus (maxLevel 0 : ceux du style du document) ;
+ * `title` : titre affiché au-dessus, dans le style des titres de niveau 1, hors du sommaire.
+ */
 const TableOfContents = createReactBlockSpec(
-  { type: "toc", propSchema: {}, content: "none" },
   {
-    render: ({ editor }) => {
+    type: "toc",
+    propSchema: { minLevel: { default: 1 }, maxLevel: { default: 0 }, title: { default: "" } },
+    content: "none",
+  },
+  {
+    render: ({ editor, block }) => {
       const t = useT();
-      const [headings, setHeadings] = useState<Heading[]>(() => collectHeadings(editor.document));
+      const [all, setHeadings] = useState<Heading[]>(() => collectHeadings(editor.document));
       useEffect(() => {
         const refresh = () => setHeadings(collectHeadings(editor.document));
         refresh();
         return editor.onChange(refresh);
       }, [editor]);
+      const range = tocRange(block.props);
+      const headings = range ? all.filter((h) => h.level >= range.min && h.level <= range.max) : all;
       // Le niveau le plus haut présent n'est pas indenté (même s'il n'y a que des titres de niveau 4, 5…).
       const top = headings.length ? Math.min(...headings.map((h) => h.level)) : 1;
+      const title = String(block.props.title ?? "").trim();
       return (
-        <nav className="toc" contentEditable={false}>
+        <div className="toc-block" contentEditable={false}>
+        {title && <div className="toc-title">{title}</div>}
+        <nav className="toc" data-levels={range ? `${range.min}-${range.max}` : undefined}>
           {headings.length === 0 && <span className="math-empty">{t("tocEmpty")}</span>}
           {headings.map((h) => (
             <button
@@ -366,6 +388,7 @@ const TableOfContents = createReactBlockSpec(
             </button>
           ))}
         </nav>
+        </div>
       );
     },
     toExternalHTML: () => <p />,
@@ -394,6 +417,15 @@ const DatabaseEmbed = createReactBlockSpec(
   },
 );
 
+/** Titre de BlockNote, qui peut être exclu du sommaire (<!-- hors sommaire -->). */
+const HeadingBlock = {
+  ...defaultBlockSpecs.heading,
+  config: {
+    ...defaultBlockSpecs.heading.config,
+    propSchema: { ...defaultBlockSpecs.heading.config.propSchema, tocExclude: { default: false } },
+  },
+};
+
 /**
  * Tableau de BlockNote, avec la hauteur de ses lignes (en px, séparées par des virgules ; vide :
  * hauteur naturelle). Voir RowResize.tsx.
@@ -402,7 +434,7 @@ const TableBlock = {
   ...defaultBlockSpecs.table,
   config: {
     ...defaultBlockSpecs.table.config,
-    propSchema: { ...defaultBlockSpecs.table.config.propSchema, rowHeights: { default: "" } },
+    propSchema: { ...defaultBlockSpecs.table.config.propSchema, rowHeights: { default: "" }, tableWidth: { default: 0 } },
   },
   implementation: {
     ...defaultBlockSpecs.table.implementation,
@@ -415,6 +447,12 @@ const TableBlock = {
             parseHTML: (el: HTMLElement) => el.getAttribute("data-row-heights") ?? "",
             renderHTML: (a: { rowHeights?: string }) => (a.rowHeights ? { "data-row-heights": a.rowHeights } : {}),
           },
+          // Largeur choisie (<!-- tableau: largeur 100% … -->), en % du texte ; 0 : largeur du contenu.
+          tableWidth: {
+            default: 0,
+            parseHTML: (el: HTMLElement) => Number(el.getAttribute("data-table-width")) || 0,
+            renderHTML: (a: { tableWidth?: number }) => (a.tableWidth ? { "data-table-width": String(a.tableWidth) } : {}),
+          },
         };
       },
     }),
@@ -425,6 +463,7 @@ export const schema = withMultiColumn(
   BlockNoteSchema.create({
     blockSpecs: {
       ...defaultBlockSpecs,
+      heading: HeadingBlock,
       table: TableBlock,
       image: ImageBlock(),
       codeBlock,

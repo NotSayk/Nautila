@@ -95,6 +95,18 @@ const HEADING = {
     align: { type: "string", enum: ["left", "center", "right"] },
   },
 };
+const H1 = {
+  ...HEADING,
+  properties: {
+    ...HEADING.properties,
+    pageBreakBefore: {
+      type: "string",
+      enum: ["always", "auto", "never"],
+      description:
+        'Nouvelle page avant chaque titre de niveau 1 : "always" toujours ; "auto" seulement si la page en cours est remplie à plus de 60 % environ (sinon le titre suit le texte, avec un espace au-dessus) ; "never" (par défaut) jamais. Une page de garde ou un sommaire déjà suivis d\'un saut de page ne donnent pas de page blanche en plus.',
+    },
+  },
+};
 const MARGINS = {
   type: "object",
   description: "Marges des feuilles en mm (0 à 80), les quatre côtés",
@@ -125,8 +137,8 @@ export const STYLE_SCHEMA = {
     accentColor: { ...HEX, description: "Couleur d'accent unique : titres sans couleur propre, liens, filets" },
     headings: {
       type: "object",
-      description: "Titres de niveau 1 à 4 (h1…h4)",
-      properties: { h1: HEADING, h2: HEADING, h3: HEADING, h4: HEADING },
+      description: "Titres de niveau 1 à 4 (h1…h4) ; h1.pageBreakBefore : nouvelle page avant les titres de niveau 1",
+      properties: { h1: H1, h2: HEADING, h3: HEADING, h4: HEADING },
     },
     align: { type: "string", enum: ["left", "justify"], description: "Alignement du texte courant" },
     inlineCode: {
@@ -147,6 +159,23 @@ export const STYLE_SCHEMA = {
         header: { type: "string", enum: ["default", "bold", "shaded", "plain"] },
         stripes: { type: "boolean", description: "Une ligne sur deux teintée" },
         borderColor: HEX,
+        width: {
+          type: "string",
+          enum: ["auto", "full"],
+          description:
+            '"auto" (par défaut) : largeur du contenu ; "full" : toute la largeur du texte. Un tableau précédé de <!-- tableau: largeur … --> garde sa propre largeur',
+        },
+      },
+    },
+    toc: {
+      type: "object",
+      description: "Sommaire",
+      properties: {
+        depth: {
+          type: "integer",
+          description:
+            "Niveaux de titre retenus par défaut : 1 à depth (1 à 6 ; absent : tous). Un sommaire qui choisit ses niveaux (<!-- sommaire: niveaux 1-2 -->) garde les siens",
+        },
       },
     },
     header: { ...BAND, description: `En-tête. ${BAND.description}` },
@@ -173,8 +202,14 @@ export const MARKDOWN_EXTENSIONS = [
   },
   {
     name: "sommaire",
-    syntax: "<!-- sommaire -->",
-    effect: "Sommaire des titres, avec numéros de page à l'impression (aussi [sommaire], [toc])",
+    syntax: '<!-- sommaire -->  ou  <!-- sommaire: niveaux 1-2, titre "Table des matières" -->',
+    effect:
+      'Sommaire des titres, avec numéros de page à l\'impression (aussi [sommaire], [toc]). Options, séparées par des virgules : niveaux 1-2 (ou profondeur 3 : niveaux 1 à 3 ; par défaut style.toc.depth, sinon tous) ; titre "…" : titre rendu au-dessus dans le style des titres de niveau 1, absent du sommaire lui-même. En anglais : <!-- toc: levels 1-2, depth 3, title "Contents" -->',
+  },
+  {
+    name: "hors sommaire",
+    syntax: "<!-- hors sommaire -->\n## Titre",
+    effect: "Le titre qui suit immédiatement n'apparaît pas dans le sommaire (aussi <!-- no toc -->)",
   },
   { name: "table des figures", syntax: "<!-- table des figures -->", effect: "Liste des images légendées" },
   {
@@ -191,7 +226,14 @@ export const MARKDOWN_EXTENSIONS = [
   {
     name: "image",
     syntax: "<!-- image: largeur 60%, centre -->\n![Légende de la figure](https://…)",
-    effect: "Largeur (%, mm ou px) et alignement de l'image suivante ; le texte entre crochets devient la légende",
+    effect:
+      "Largeur (%, mm ou px) et alignement de l'image suivante ; le texte entre crochets devient la légende. Options : ajuster 70% (fit 70%) : si l'image ne tient pas dans la place restante de la page, elle est réduite, jusqu'à 70 % de la largeur du texte au plus petit, pour y tenir ; sinon elle passe à la page suivante (ajuster seul : 50 %). flottante (floating) : si elle ne tient pas, les paragraphes et listes qui la suivent remplissent d'abord le bas de la page et l'image vient juste après (jamais au-delà d'un titre, d'un tableau ou d'une autre image). Ex. <!-- image: largeur 100%, centre, ajuster 70%, flottante -->",
+  },
+  {
+    name: "tableau",
+    syntax: "<!-- tableau: largeur 100%, colonnes 50% 15% 35% -->\n| A | B | C |\n| --- | --- | --- |",
+    effect:
+      "Juste avant un tableau : sa largeur (% de la largeur du texte) et la part de chaque colonne (en %, ramenées à 100 ; colonnes seules : largeur 100%). En anglais : <!-- table: width 100%, columns 50% 15% 35% -->. read_page renvoie ce commentaire : garde-le en modifiant le tableau",
   },
   {
     name: "section",

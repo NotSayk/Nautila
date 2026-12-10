@@ -10,7 +10,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import * as Y from "yjs";
-import { applyTextEdits, planPatch } from "./pagePatch.mjs";
+import { applyTextEdits, blockChanges, planPatch } from "./pagePatch.mjs";
 import {
   DOC_FONTS,
   MARKDOWN_EXTENSIONS,
@@ -1284,6 +1284,23 @@ function docChunks(doc, imageRef = defaultImageRef) {
         ? node.toArray().map(plain).join("")
         : "";
   const attr = (node, name) => node.getAttribute(name);
+  const yes = (v) => v === true || v === "true";
+  // Largeur d'un tableau (<!-- tableau: … -->) : en % du texte, et ses colonnes en parts de cette largeur.
+  const tableOptions = (node) => {
+    const width = Number(attr(node, "tableWidth"));
+    if (!Number.isFinite(width) || width <= 0) return "";
+    const first = node.toArray()[0];
+    const widths = (first?.toArray?.() ?? []).map((cell) => {
+      const w = cell instanceof Y.XmlElement ? cell.getAttribute("colwidth") : null;
+      return Number(Array.isArray(w) ? w[0] : w);
+    });
+    const total = widths.reduce((a, w) => a + w, 0);
+    const shares =
+      widths.length && widths.every((w) => Number.isFinite(w) && w > 0)
+        ? `, colonnes ${widths.map((w) => `${Math.round((w / total) * 1000) / 10}%`).join(" ")}`
+        : "";
+    return `largeur ${Math.round(width)}%${shares}`;
+  };
   const ALIGN_WORDS = { center: "centre", right: "droite", justify: "justifié" };
   // Alignement d'un bloc de texte (extension <!-- align: … -->), sauf l'alignement à gauche habituel.
   const aligned = (node, line) => {
@@ -1299,8 +1316,10 @@ function docChunks(doc, imageRef = defaultImageRef) {
     const indent = "  ".repeat(depth);
     const text = textOf(node).trim();
     switch (name) {
-      case "heading":
-        return `${"#".repeat(Math.min(6, Math.max(1, Number(attr(node, "level")) || 1)))} ${text}`;
+      case "heading": {
+        const line = `${"#".repeat(Math.min(6, Math.max(1, Number(attr(node, "level")) || 1)))} ${text}`;
+        return yes(attr(node, "tocExclude")) ? `<!-- hors sommaire -->\n${line}` : line;
+      }
       case "bulletlistitem":
       case "togglelistitem":
         return `${indent}- ${text}`;
@@ -1319,6 +1338,7 @@ function docChunks(doc, imageRef = defaultImageRef) {
         return `<!-- nouvelle section : ${attr(node, "orientation") === "landscape" ? "paysage" : "portrait"}${columns} -->`;
       }
       case "table": {
+        const options = tableOptions(node);
         const rows = node.toArray().map(
           (row) =>
             `| ${row
@@ -1328,16 +1348,21 @@ function docChunks(doc, imageRef = defaultImageRef) {
         );
         if (rows.length === 0) return "";
         const cols = node.toArray()[0].toArray().length;
-        return [rows[0], `|${" --- |".repeat(cols)}`, ...rows.slice(1)].join("\n");
+        const table = [rows[0], `|${" --- |".repeat(cols)}`, ...rows.slice(1)].join("\n");
+        return options ? `<!-- tableau: ${options} -->\n${table}` : table;
       }
       case "image": {
         // Les fichiers de l'utilisateur gardent leur adresse nautila-file: (une réécriture les garde).
         const url = String(attr(node, "url") ?? "");
         const width = Number(attr(node, "previewWidth"));
         const a = ALIGN_WORDS[attr(node, "textAlignment")];
-        const opts = [Number.isFinite(width) && width > 0 ? `largeur ${Math.round(width)}px` : "", a ?? ""].filter(
-          Boolean,
-        );
+        const fit = Number(attr(node, "fit"));
+        const opts = [
+          Number.isFinite(width) && width > 0 ? `largeur ${Math.round(width)}px` : "",
+          a ?? "",
+          Number.isFinite(fit) && fit > 0 ? `ajuster ${Math.round(fit)}%` : "",
+          yes(attr(node, "defer")) ? "flottante" : "",
+        ].filter(Boolean);
         // Légende seule (le nom du fichier n'en est pas une : relu, il en deviendrait une).
         const image = `![${String(attr(node, "caption") ?? "").replace(/[[\]\n]/g, "")}](${imageRef(url, blockId)})`;
         return opts.length ? `<!-- image: ${opts.join(", ")} -->\n${image}` : image;
@@ -1375,8 +1400,20 @@ function docChunks(doc, imageRef = defaultImageRef) {
         return `Q : ${attr(node, "front") ?? ""}\nR : ${attr(node, "back") ?? ""}`;
       case "divider":
         return "---";
-      case "toc":
-        return "<!-- sommaire -->";
+      case "toc": {
+        const min = Number(attr(node, "minLevel")) || 1;
+        const max = Number(attr(node, "maxLevel")) || 0;
+        const title = String(attr(node, "title") ?? "")
+          .replace(/-->/g, "")
+          .replace(/"/g, "”")
+          .replace(/\s+/g, " ")
+          .trim();
+        const opts = [
+          max || min > 1 ? `niveaux ${Math.min(6, Math.max(1, min))}-${Math.min(6, Math.max(min, max || 6))}` : "",
+          title ? `titre "${title}"` : "",
+        ].filter(Boolean);
+        return opts.length ? `<!-- sommaire: ${opts.join(", ")} -->` : "<!-- sommaire -->";
+      }
       case "figures":
         return "<!-- table des figures -->";
       default:
@@ -1742,14 +1779,8 @@ function writePage(user, page, { markdown, mode = "replace", title, format, look
     applied: storedEdits(next.import_md)
       ? "à l'ouverture de la page dans l'application (tout de suite si elle est ouverte) ; render_page la montre déjà"
       : "immédiatement",
-    ...(plan
-      ? {
-          blocks: {
-            kept: read.chunks.length - plan.reduce((n, op) => n + op.remove.length, 0),
-            replaced: plan.reduce((n, op) => n + op.remove.length, 0),
-          },
-        }
-      : {}),
+    // Bilan bloc par bloc (sous-blocs compris) : pas seulement les blocs de premier niveau retirés.
+    ...(newText !== undefined && changed ? { blocks: blockChanges(read.text, newText) } : {}),
   };
 }
 
@@ -1797,6 +1828,10 @@ ${VERSION_HELP} base_version est obligatoire ici.
 
 ${IMAGE_REFS_HELP} Pour changer une légende, remplace le texte entre crochets ; pour la largeur, la ligne <!-- image: … -->.
 
+Les commentaires de mise en page (<!-- tableau: … -->, <!-- hors sommaire -->, <!-- sommaire: … -->…) font partie du texte : garde-les avec le bloc qu'ils précèdent.
+
+Réponse : \`blocks.replaced\` compte les blocs dont le texte ou le type a changé (un titre devenu paragraphe en gras compte), \`blocks.added\` et \`blocks.removed\` les blocs ajoutés et supprimés, \`blocks.kept\` ceux qui restent tels quels.
+
 La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte) ; render_page et read_page la montrent déjà. Préfère edit_page à update_page pour corriger une page existante.`;
 
 const TOOLS = [
@@ -1840,7 +1875,7 @@ const TOOLS = [
   },
   {
     name: "read_page",
-    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`), les sections et les extensions de mise en page (page de garde, sommaire, alignements, espaces, largeur des images : voir \`markdown_extensions\`), et \`sheet\` donne la mise en page : respecte ce format si tu proposes une version modifiée. \`style\` donne le style du document (thème, polices, couleurs, code, tableaux, en-tête et pied de page, marges) : \`document\` ce que la page règle elle-même, \`effective\` le résultat avec le thème ; \`themes\` et \`fonts\` listent les valeurs possibles. \`version\` identifie l'état lu : à passer en base_version à edit_page ou update_page.
+    description: `Renvoie le contenu d'une page en Markdown (titres, listes, tableaux, gras, liens…) et ses flashcards. Pour un document en feuilles A4 (\`layout\`), le texte montre aussi les sauts de page (\`${PAGE_BREAK}\`), les sections et les extensions de mise en page (page de garde, sommaire et ses options, titres hors sommaire, alignements, espaces, largeur et ajustement des images, largeur des tableaux et de leurs colonnes : voir \`markdown_extensions\`), et \`sheet\` donne la mise en page : respecte ce format si tu proposes une version modifiée. \`style\` donne le style du document (thème, polices, couleurs, code, tableaux et leur largeur \`table.width\`, sommaire \`toc.depth\`, nouvelle page avant les titres de niveau 1 \`headings.h1.pageBreakBefore\`, en-tête et pied de page, marges ; schéma complet dans le paramètre \`style\` d'update_page) : \`document\` ce que la page règle elle-même, \`effective\` le résultat avec le thème ; \`themes\` et \`fonts\` listent les valeurs possibles. \`version\` identifie l'état lu : à passer en base_version à edit_page ou update_page.
 
 ${IMAGE_REFS_HELP}
 
@@ -2057,7 +2092,11 @@ Style du document (gardé avec la page, pas dans le texte) : \`theme\` choisit u
       .map(([k, t]) => `"${k}" : ${t.description}`)
       .join(
         " ; ",
-      )}) ; \`style\` le surcharge par une modification partielle (polices, tailles, couleurs, titres h1–h4, code, tableaux, en-tête et pied de page avec {page}, {pages}, {titre}, {date}, marges, premier numéro de page). Exemple : theme "rapport-sobre" et style {"footer": {"center": "page {page} / {pages}"}}. Sans style, une page garde exactement son rendu.
+      )}) ; \`style\` le surcharge par une modification partielle (polices, tailles, couleurs, titres h1–h4, code, tableaux, en-tête et pied de page avec {page}, {pages}, {titre}, {date}, marges, premier numéro de page). Mise en page : \`headings.h1.pageBreakBefore\` ("always", "auto" : nouvelle page seulement si la page en cours est remplie à plus de 60 % environ, "never" par défaut), \`toc.depth\` (niveaux du sommaire par défaut, 1 à 6), \`table.width\` ("auto" ou "full" : toute la largeur). Exemple : theme "rapport-sobre" et style {"footer": {"center": "page {page} / {pages}"}, "headings": {"h1": {"pageBreakBefore": "auto"}}, "toc": {"depth": 2}}. Sans style, une page garde exactement son rendu.
+
+Découpage en pages, toujours appliqué : un titre (et un paragraphe court entièrement en gras suivi d'un tableau, d'une liste, de code ou d'un paragraphe) n'est jamais le dernier élément d'une page ; un paragraphe coupé garde deux lignes de chaque côté (un paragraphe de trois lignes passe donc entier à la page suivante) ; un tableau coupé garde deux lignes de données de chaque côté (l'en-tête est répété) et un tableau de 6 lignes de données ou moins ne se coupe pas.
+
+Réponse : \`blocks.replaced\` compte les blocs dont le texte ou le type a changé, \`blocks.added\` et \`blocks.removed\` les blocs ajoutés et supprimés, \`blocks.kept\` ceux qui restent tels quels.
 
 La modification est appliquée par l'application à l'ouverture de la page (tout de suite si elle est ouverte), et la version précédente reste dans son historique. Vérifie le résultat avec render_page.`,
     inputSchema: {

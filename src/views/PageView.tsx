@@ -74,6 +74,7 @@ import { renderPageHtml, type ExportBlock } from "../export/html";
 import { markdownBlocks } from "../export/markdown";
 import { prepareExport } from "../export/prepare";
 import { printHtml } from "../export/print";
+import { withPrintLayout } from "../export/printLayout";
 import { Cover, IconButton, Menu, PageIcon, Popover, relativeTime, SectionTitle, TopBar } from "./common";
 import { notify } from "./dialogs";
 import { DatabaseView, RowProperties } from "./database/DatabaseView";
@@ -461,6 +462,10 @@ export function PageView({ id }: { id: string }) {
       window.print();
       return;
     }
+    // Titres "auto", images ajustées ou flottantes : décidés d'après les mesures du document.
+    html = await withPrintLayout(html, settings, {
+      autoH1: resolveDocStyle(look.docStyle).headings?.h1?.pageBreakBefore === "auto",
+    });
     // Le titre devient le nom proposé pour le fichier PDF.
     await printHtml(html, title || t("untitled"));
   };
@@ -1042,6 +1047,7 @@ export function PageView({ id }: { id: string }) {
               setSpacers: setSheetSpacers,
               firstNumber: sheetSettings.firstNumber,
               breakBeforeH1: printSettings.breakBeforeH1,
+              h1Break: resolveDocStyle(docStyle).headings?.h1?.pageBreakBefore,
               onMarginsChange: (margins) => ydoc && writeSheetSettings(ydoc, { margins }),
               above: sheetSettings.showTitle ? undefined : head,
             }

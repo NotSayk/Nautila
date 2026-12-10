@@ -13,6 +13,7 @@ import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
 import { citeLabel, type Reference } from "../data/refs";
 import type { Key, Lang } from "../i18n";
 import { LEAD_MAX } from "./leadIn";
+import { tocRange } from "../editor/mdExtensions";
 
 export type ExportBlock = {
   id: string;
@@ -130,6 +131,8 @@ type Ctx = {
   cited: Reference[];
   /** Notes de bas de page rencontrées, dans l'ordre (rendues en fin de document). */
   notes: string[];
+  /** Bloc qui suit celui en cours de rendu (intertitres). */
+  next?: ExportBlock;
 };
 
 // ---------- Contenu en ligne ----------
@@ -250,7 +253,7 @@ const hasContent = (content: unknown): boolean =>
       );
 
 // ---------- Parcours du document ----------
-type Heading = { id: string; level: number; text: string };
+type Heading = { id: string; level: number; text: string; exclude?: boolean };
 
 export const anchorId = (blockId: string) => `h-${blockId.replace(/[^\w-]/g, "")}`;
 
@@ -302,7 +305,7 @@ function collectHeadings(blocks: ExportBlock[], sources: ExportSources): Heading
   walk(blocks, sources, (b) => {
     if (b.type !== "heading") return;
     const text = plainText(b.content, sources).trim();
-    if (text) out.push({ id: b.id, level: Number(b.props?.level) || 1, text });
+    if (text) out.push({ id: b.id, level: Number(b.props?.level) || 1, text, exclude: !!b.props?.tocExclude });
   });
   return out;
 }
@@ -383,6 +386,9 @@ function renderCode(b: ExportBlock, ctx: Ctx): string {
 
 type Cell = { type?: string; content?: unknown; props?: Record<string, unknown> };
 
+/** Au plus autant de lignes de données : le tableau passe entier sur la page suivante plutôt que d'être coupé. */
+export const SMALL_TABLE = 6;
+
 function renderTable(b: ExportBlock, ctx: Ctx): string {
   const table = b.content as
     | { rows?: { cells?: (Cell | unknown[])[] }[]; headerRows?: number; headerCols?: number; columnWidths?: unknown[] }
@@ -392,8 +398,19 @@ function renderTable(b: ExportBlock, ctx: Ctx): string {
   const headerRows = Number(table?.headerRows) || 0;
   const headerCols = Number(table?.headerCols) || 0;
   const widths = table?.columnWidths ?? [];
-  const cols = widths.some((w) => typeof w === "number")
-    ? `<colgroup>${widths.map((w) => `<col${typeof w === "number" ? ` style="width:${Math.round(w)}px"` : ""}>`).join("")}</colgroup>`
+  // Largeur choisie (<!-- tableau: largeur 100%, colonnes … -->) : en pourcentage du texte, et les
+  // colonnes en parts de cette largeur, quelle que soit la largeur des feuilles.
+  const tableWidth = Math.min(100, Math.max(0, Number(b.props?.tableWidth) || 0));
+  const sized = widths.length > 0 && widths.every((w) => typeof w === "number" && w > 0);
+  const total = sized ? (widths as number[]).reduce((a, w) => a + w, 0) : 0;
+  const cols =
+    tableWidth && sized
+      ? `<colgroup>${(widths as number[]).map((w) => `<col style="width:${Math.round((w / total) * 10000) / 100}%">`).join("")}</colgroup>`
+      : widths.some((w) => typeof w === "number")
+        ? `<colgroup>${widths.map((w) => `<col${typeof w === "number" ? ` style="width:${Math.round(w)}px"` : ""}>`).join("")}</colgroup>`
+        : "";
+  const tableAttr = tableWidth
+    ? ` style="width:${tableWidth}%${sized ? ";table-layout:fixed" : ""}" data-width="${tableWidth}"`
     : "";
   // Hauteur donnée à une ligne en la tirant dans l'éditeur (une hauteur minimale).
   const heights = parseRowHeights(b.props?.rowHeights);
@@ -411,7 +428,9 @@ function renderTable(b: ExportBlock, ctx: Ctx): string {
       .join("")}</tr>`;
   const head = rows.slice(0, headerRows).map((r, i) => row(r.cells ?? [], true, i));
   const body = rows.slice(headerRows).map((r, i) => row(r.cells ?? [], false, headerRows + i));
-  return `<div class="table"><table>${cols}${head.length ? `<thead>${head.join("")}</thead>` : ""}<tbody>${body.join("")}</tbody></table></div>`;
+  // Un petit tableau (SMALL_TABLE lignes de données ou moins) ne se coupe pas entre deux pages.
+  const keep = body.length <= SMALL_TABLE ? " nt-keep" : "";
+  return `<div class="table${keep}"><table${tableAttr}>${cols}${head.length ? `<thead>${head.join("")}</thead>` : ""}<tbody>${body.join("")}</tbody></table></div>`;
 }
 
 function caption(b: ExportBlock) {
@@ -427,7 +446,15 @@ function renderImage(b: ExportBlock, ctx: Ctx): string {
   const name = String(b.props?.name ?? "");
   const float = b.props?.float === "left" || b.props?.float === "right" ? ` float-${b.props.float}` : "";
   const id = caption(b) ? ` id="${anchorId(b.id)}"` : "";
-  return `<figure${id} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
+  // Réduite pour tenir en bas de page, ou placée après les paragraphes qui suivent (voir printLayout.ts).
+  const fit = Number(b.props?.fit);
+  const flow = [
+    fit > 0 && ` data-fit="${Math.min(100, Math.max(5, Math.round(fit)))}"`,
+    b.props?.defer === true && ` data-defer=""`,
+  ]
+    .filter(Boolean)
+    .join("");
+  return `<figure${id}${flow} class="image${align === "center" ? " center" : align === "right" ? " right" : ""}${float}"><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props?.caption || name))}"${width > 0 ? ` style="width:${Math.round(width)}px"` : ""}>${caption(b)}</figure>`;
 }
 
 /** Page de garde : seule sur sa page, contenu centré, sans en-tête ni pied (voir printCss). */
@@ -571,10 +598,15 @@ function renderDatabase(b: ExportBlock, ctx: Ctx): string {
   return `<div class="database">${title}<div class="table"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
-function renderToc(ctx: Ctx): string {
-  if (ctx.headings.length === 0) return "";
-  const top = Math.min(...ctx.headings.map((h) => h.level));
-  const links = ctx.headings
+function renderToc(b: ExportBlock, ctx: Ctx): string {
+  const range = tocRange(b.props);
+  const headings = ctx.headings.filter((h) => !h.exclude && (!range || (h.level >= range.min && h.level <= range.max)));
+  const title = String(b.props?.title ?? "").trim();
+  // Titre du sommaire : dans le style des titres de niveau 1, mais hors du sommaire.
+  const heading = title ? `<h2 class="h1 toc-title">${escapeHtml(title)}</h2>` : "";
+  if (headings.length === 0) return heading;
+  const top = Math.min(...headings.map((h) => h.level));
+  const links = headings
     .map(
       (h) => {
         const n = ctx.sources.tocPages?.[h.id];
@@ -583,7 +615,7 @@ function renderToc(ctx: Ctx): string {
       },
     )
     .join("");
-  return `<nav class="toc" aria-label="${escapeHtml(ctx.t("toc"))}">${links}</nav>`;
+  return `${heading}<nav class="toc"${range ? ` data-levels="${range.min}-${range.max}"` : ""} aria-label="${escapeHtml(title || ctx.t("toc"))}">${links}</nav>`;
 }
 
 function renderFigures(ctx: Ctx): string {
@@ -661,13 +693,25 @@ export function isLeadIn(content: unknown): boolean {
   return bold(content) && text.trim().length > 0 && text.trim().length <= LEAD_MAX && !text.includes("\n");
 }
 
+/** Ce qu'un intertitre introduit (et garde avec lui) : tableau, liste, bloc de code ou paragraphe. */
+export const LEAD_TARGETS = new Set([
+  "paragraph",
+  "table",
+  "bulletListItem",
+  "numberedListItem",
+  "checkListItem",
+  "toggleListItem",
+  "codeBlock",
+]);
+const leadsInto = (next: ExportBlock | undefined) => !!next && LEAD_TARGETS.has(next.type);
+
 function renderBlock(b: ExportBlock, ctx: Ctx): string {
   const style = styleAttr(blockStyle(b.props));
   switch (b.type) {
     case "paragraph":
       return (
         (hasContent(b.content)
-          ? `<p${isLeadIn(b.content) ? ` class="lead"` : ""}${style}>${inline(b.content, ctx)}</p>`
+          ? `<p${isLeadIn(b.content) && leadsInto(ctx.next) ? ` class="lead"` : ""}${style}>${inline(b.content, ctx)}</p>`
           : "") + children(b, ctx)
       );
     case "heading":
@@ -735,7 +779,7 @@ function renderBlock(b: ExportBlock, ctx: Ctx): string {
       return `<div class="callout"${style}>${icon ? `<span class="callout-icon">${escapeHtml(icon)}</span>` : ""}<div class="callout-body">${body}</div></div>`;
     }
     case "toc":
-      return renderToc(ctx);
+      return renderToc(b, ctx);
     case "figures":
       return renderFigures(ctx);
     case "bibliography":
@@ -787,6 +831,10 @@ function renderBlocks(list: ExportBlock[], ctx: Ctx): string {
       while (i < list.length && list[i].type === type) group.push(list[i++]);
       out += renderList(type, group, ctx);
     } else {
+      // (les paragraphes vides ne comptent pas : ils ne sont pas rendus)
+      ctx.next = list
+        .slice(i + 1)
+        .find((x) => !(x.type === "paragraph" && !hasContent(x.content) && !x.children?.length));
       out += inkFor(list[i], ctx) + renderBlock(list[i], ctx);
       i++;
     }
@@ -984,6 +1032,7 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
 .flashcard > div + div { border-left: 1px solid #e3e2df; }
 .fc-label { display: block; margin-bottom: 2px; color: #787774; font-size: 0.75em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .toc { display: flex; flex-direction: column; margin: 0.6em 0; }
+.page h2.toc-title { margin-top: 0; }
 .toc a { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; color: #5f5e5b; text-decoration: none; }
 .toc-text { text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.25); text-underline-offset: 3px; }
 .toc-leader { flex: 1; min-width: 1.5em; border-bottom: 2px dotted rgba(55, 53, 47, 0.4); transform: translateY(-0.3em); }
@@ -1050,6 +1099,13 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
   .callout, .page tr, .page td, .page th, .page figure, .sketch, .flashcard, .math-block, .attachment, .page blockquote, .page img, .page svg,
   .columns { break-inside: avoid; page-break-inside: avoid; }
   .page thead { display: table-header-group; }
+  /* Tableau coupé : deux lignes de données au moins de chaque côté ; un petit tableau ne se coupe pas. */
+  .page tbody > tr:first-child, .page tbody > tr:nth-last-child(2) { break-after: avoid; page-break-after: avoid; }
+  .page .table.nt-keep { break-inside: avoid; page-break-inside: avoid; }
+  /* Paragraphe de trois lignes : entier plutôt qu'une ligne seule (marqué par printLayout.ts). */
+  .page .nt-lines3 { break-inside: avoid; page-break-inside: avoid; }
+  /* Coupures choisies par la mise en page mesurée (printLayout.ts). */
+  .page .nt-break-before { break-before: page; page-break-before: always; }
   .page .table, .page pre.code, .math-block { overflow: visible; }
   /* Deux lignes au moins de chaque côté d'un paragraphe coupé, comme sur les feuilles à l'écran. */
   .page p, .page li { orphans: 2; widows: 2; }

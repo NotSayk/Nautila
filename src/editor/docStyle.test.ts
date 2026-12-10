@@ -151,6 +151,37 @@ describe("style du document côté serveur (MCP)", () => {
     expect(styleProblems({ margins: { top: 10 } })).toEqual(["margins : top, right, bottom, left sont tous attendus"]);
   });
 
+  it("règle sommaire, largeur des tableaux et saut de page avant les titres de niveau 1", () => {
+    expect(
+      cleanDocStyle({
+        toc: { depth: 2 },
+        table: { width: "full" },
+        headings: { h1: { pageBreakBefore: "auto" }, h2: { pageBreakBefore: "always" } },
+      }),
+    ).toEqual({ toc: { depth: 2 }, table: { width: "full" }, headings: { h1: { pageBreakBefore: "auto" } } });
+    expect(cleanDocStyle({ toc: { depth: 9 }, table: { width: "large" }, headings: { h1: { pageBreakBefore: "oui" } } })).toEqual({
+      toc: { depth: 6 },
+    });
+    expect(styleProblems({ toc: { depth: 3 }, table: { width: "auto" }, headings: { h1: { pageBreakBefore: "never" } } })).toEqual([]);
+    expect(styleProblems({ headings: { h1: { pageBreakBefore: "parfois" } } })).toEqual([
+      'headings.h1.pageBreakBefore : valeur inconnue "parfois" (possibles : always, auto, never)',
+    ]);
+
+    const css = (style: Record<string, unknown>, target: "editor" | "export") => docStyleCss(cleanDocStyle(style), target, "S");
+    // Profondeur : seulement les sommaires sans niveaux propres.
+    expect(css({ toc: { depth: 2 } }, "export")).toContain('.page .toc:not([data-levels]) a[data-level="3"]');
+    expect(css({ toc: { depth: 2 } }, "editor")).toContain(".toc:not([data-levels])");
+    // Pleine largeur : seulement les tableaux sans largeur propre.
+    expect(css({ table: { width: "full" } }, "export")).toMatch(/\.page \.table > table:not\(\[data-width\]\)[^{]*\{[^}]*width: ?100%/);
+    // Titres de niveau 1 : « always » à l'impression, jamais juste après la page de garde.
+    const always = css({ headings: { h1: { pageBreakBefore: "always" } } }, "export");
+    expect(always).toContain("@media print");
+    expect(always).toContain("h2.h1:not(header + h2.h1)");
+    expect(always).toContain("break-before: page");
+    expect(css({ headings: { h1: { pageBreakBefore: "auto" } } }, "export")).not.toContain("break-before");
+    expect(css({ headings: { h1: { pageBreakBefore: "never" } } }, "export")).toBe("");
+  });
+
   it("donne le style effectif d'une page, modifications en attente comprises", () => {
     const doc = new Y.Doc();
     applyDocStyleChange(doc, { style: { fontSize: 13 } });

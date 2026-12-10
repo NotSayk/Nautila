@@ -41,6 +41,8 @@ export type FlowBlock = {
   keepWithNext?: boolean;
   /** Commence une nouvelle feuille (Titre 1 avec « nouvelle page avant chaque Titre 1 »). */
   breakBefore?: boolean;
+  /** Commence une nouvelle feuille si la feuille en cours est remplie au-delà de cette part (Titre 1 "auto"). */
+  autoBreak?: number;
   /** La suite part sur une nouvelle feuille (page de garde). */
   breakAfter?: boolean;
   /** Débuts de ligne (ou de rangée) où le bloc peut être coupé, croissants, relatifs au haut du bloc. */
@@ -97,6 +99,7 @@ type Unit = {
   kind?: FlowBlock["kind"];
   keepWithNext?: boolean;
   breakBefore?: boolean;
+  autoBreak?: number;
   breakAfter?: boolean;
   lines?: number[];
   splitByTransform?: boolean;
@@ -135,6 +138,7 @@ function units(blocks: FlowBlock[]): Unit[] {
         kind: b.kind,
         keepWithNext: b.keepWithNext,
         breakBefore: b.breakBefore,
+        autoBreak: b.autoBreak,
         breakAfter: b.breakAfter,
         lines: b.lines?.filter((l) => l > 0.5 && l < b.height - 0.5),
         splitByTransform: b.splitByTransform,
@@ -239,6 +243,7 @@ export function paginate(blocks: FlowBlock[], specs: PageSpec[]): Pagination {
       } else newPage(u.section);
     }
     if ((forceBreak || u.breakBefore) && used) newPage(section);
+    else if (u.autoBreak && used && y > u.autoBreak * contentHeight(spec())) newPage(section);
     forceBreak = false;
 
     const gap = atTop ? 0 : Math.max(0, u.top - prevBottom);

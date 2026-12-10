@@ -356,6 +356,65 @@ describe("renderPageHtml", () => {
     expect(renderBlocksHtml(blocks, emptySources(), t)).not.toContain("toc-page");
   });
 
+  it("limite le sommaire aux niveaux demandés, sans les titres exclus, sous son propre titre", () => {
+    const h = (id: string, level: number, label: string, props: Record<string, unknown> = {}) => ({
+      id,
+      type: "heading",
+      props: { level, ...props },
+      content: [text(label)],
+    });
+    const blocks: ExportBlock[] = [
+      { id: "toc", type: "toc", props: { minLevel: 1, maxLevel: 2, title: "Table des matières" } },
+      h("r", 1, "Remerciements", { tocExclude: true }),
+      h("a", 1, "Introduction"),
+      h("b", 2, "Contexte"),
+      h("c", 3, "Détail"),
+    ];
+    const body = renderBlocksHtml(blocks, emptySources(), t);
+    expect(body).toContain('<h2 class="h1 toc-title">Table des matières</h2><nav class="toc" data-levels="1-2" aria-label="Table des matières">');
+    const nav = body.slice(body.indexOf("<nav"), body.indexOf("</nav>"));
+    expect(nav).toContain("Introduction");
+    expect(nav).toContain("Contexte");
+    expect(nav).not.toContain("Détail");
+    expect(nav).not.toContain("Remerciements");
+    // Le titre du sommaire n'y figure pas lui-même, mais le titre exclu reste dans le document.
+    expect(nav).not.toContain("Table des matières</span>");
+    expect(body).toContain("Remerciements</h2>");
+    // Sans option : tous les titres, comme avant.
+    const plain = renderBlocksHtml([{ id: "toc", type: "toc" }, h("a", 1, "Un"), h("c", 4, "Quatre")], emptySources(), t);
+    expect(plain).toContain('<nav class="toc" aria-label="Sommaire">');
+    expect(plain).toContain("Quatre</span>");
+  });
+
+  it("règle la largeur du tableau et de ses colonnes, et garde entier un petit tableau", () => {
+    const row = (...cells: string[]) => ({ cells: cells.map((c) => [text(c)]) });
+    const table = (n: number, props: Record<string, unknown> = {}, columnWidths: (number | undefined)[] = [undefined, undefined]): ExportBlock => ({
+      id: `t${n}`,
+      type: "table",
+      props,
+      content: { type: "tableContent", headerRows: 1, columnWidths, rows: [row("A", "B"), ...Array.from({ length: n }, (_, k) => row(`${k}`, "x"))] },
+    });
+    const wide = renderBlocksHtml([table(8, { tableWidth: 100 }, [300, 100])], emptySources(), t);
+    expect(wide).toContain('style="width:100%;table-layout:fixed" data-width="100"');
+    expect(wide).toContain('<col style="width:75%"><col style="width:25%">');
+    expect(wide).not.toContain("nt-keep");
+    const small = renderBlocksHtml([table(6)], emptySources(), t);
+    expect(small).toContain('<div class="table nt-keep">');
+    expect(small).not.toContain("data-width");
+  });
+
+  it("marque les images à ajuster ou flottantes pour la mise en page du PDF", () => {
+    const img = (id: string, props: Record<string, unknown>): ExportBlock => ({
+      id,
+      type: "image",
+      props: { url: "https://exemple.fr/a.png", ...props },
+    });
+    const body = renderBlocksHtml([img("a", { fit: 70 }), img("b", { defer: true }), img("c", {})], emptySources(), t);
+    expect(body).toMatch(/<figure[^>]* data-fit="70"/);
+    expect(body).toMatch(/<figure[^>]* data-defer=""/);
+    expect(body.match(/data-(fit|defer)/g)).toHaveLength(2);
+  });
+
   it("liste les images légendées dans la table des figures, avec ancres et pages", () => {
     const PNG_URL = "data:image/png;base64,AAAA";
     const blocks: ExportBlock[] = [
@@ -523,5 +582,18 @@ describe("isLeadIn", () => {
     );
     expect(body).toContain('<p class="lead">');
     expect(body).toContain("<p>Texte</p>");
+  });
+
+  it("ne garde l'intertitre avec la suite que devant un tableau, une liste, du code ou un paragraphe", () => {
+    const lead = (next: ExportBlock | null) =>
+      renderBlocksHtml(
+        [{ id: "a", type: "paragraph", content: [text("Comptes", { bold: true })] }, ...(next ? [next] : [])],
+        emptySources(),
+        t,
+      ).includes('class="lead"');
+    expect(lead({ id: "b", type: "bulletListItem", content: [text("Point")] })).toBe(true);
+    expect(lead({ id: "b", type: "codeBlock", props: { language: "text" }, content: [text("x")] })).toBe(true);
+    expect(lead({ id: "b", type: "heading", props: { level: 2 }, content: [text("Titre")] })).toBe(false);
+    expect(lead(null)).toBe(false);
   });
 });

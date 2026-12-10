@@ -19,6 +19,8 @@ import type { PageLayout } from "../data/pages";
 import { bandPreview, PAPER_FORMATS, type Band, type BandContext, type Margins } from "../export/printSettings";
 import { blockSpacers, naturalOffset, type TextSpacer } from "../editor/pageFlow";
 import { isLeadInElement } from "../export/leadIn";
+import { LEAD_TARGETS, SMALL_TABLE } from "../export/html";
+import { AUTO_BREAK_FILL, type PageBreakBefore } from "../editor/docStyle";
 import type { NautilaEditor } from "../editor/schema";
 import { useT } from "../i18n";
 import { IconButton, Menu } from "./common";
@@ -202,6 +204,7 @@ export function SheetStage({
   bandsOnCover = false,
   firstNumber = 1,
   breakBeforeH1 = false,
+  h1Break = "never",
   ctx,
   fontSize,
   getEditor,
@@ -225,6 +228,8 @@ export function SheetStage({
   /** Numéro de la première feuille numérotée (les pages de garde du début ne comptent pas). */
   firstNumber?: number;
   breakBeforeH1?: boolean;
+  /** Nouvelle page avant les titres de niveau 1, selon le style du document (headings.h1.pageBreakBefore). */
+  h1Break?: PageBreakBefore;
   ctx: BandContext;
   /** Taille du texte en points (celle de l'impression). */
   fontSize: number;
@@ -328,6 +333,8 @@ export function SheetStage({
       if (head && head.offsetHeight) blocks.push({ id: "__head", top: 0, height: head.offsetHeight, section: 0 });
       const covers = new Set<string>();
       let noteNumber = 0;
+      const leads = new Set<number>();
+      const types: string[] = [];
       const pendingNotes: { block: FlowBlock; key: string; offset: number }[] = [];
       for (const outer of el.querySelectorAll<HTMLElement>(".bn-editor > .bn-block-group > .bn-block-outer")) {
         const id = outer.dataset.id;
@@ -359,8 +366,12 @@ export function SheetStage({
           section = specs.length - 1;
         } else if (type === "heading") {
           block.keepWithNext = true;
-          if (breakBeforeH1 && content?.dataset.level === "1") block.breakBefore = true;
-        } else if (type === "paragraph" && content && isLeadInElement(content)) block.keepWithNext = true;
+          if (content?.dataset.level === "1") {
+            if (breakBeforeH1 || h1Break === "always") block.breakBefore = true;
+            else if (h1Break === "auto") block.autoBreak = AUTO_BREAK_FILL;
+          }
+        } else if (type === "paragraph" && content && isLeadInElement(content)) leads.add(blocks.length);
+        types.push(type);
         // Lignes (ou rangées) mesurées seulement si le bloc tombe en bas d'une feuille (voir run).
         const splitHere = columns === 1 && !block.kind;
         if (splitHere && SPLITTABLE.has(type))
@@ -373,7 +384,10 @@ export function SheetStage({
           });
         else if (splitHere && type === "table")
           lazy.set(id, () => {
-            const tops = [...outer.querySelectorAll<HTMLElement>("tr")].map((tr) => offsetWithin(tr, el) - actualTop);
+            const trs = [...outer.querySelectorAll<HTMLElement>("tr")];
+            // Un petit tableau ne se coupe pas (comme à l'impression, voir html.ts).
+            if (trs.filter((tr) => tr.querySelector(":scope > td")).length <= SMALL_TABLE) return;
+            const tops = trs.map((tr) => offsetWithin(tr, el) - actualTop);
             if (tops.length > 1) {
               rows.set(id, tops);
               block.lines = tops.slice(1);
@@ -417,6 +431,8 @@ export function SheetStage({
         }
         probe.replaceChildren();
       }
+      // Intertitre (paragraphe court en gras) : gardé avec un tableau, une liste, du code ou un paragraphe.
+      for (const k of leads) if (LEAD_TARGETS.has(types[k + 1] ?? "")) blocks[k].keepWithNext = true;
       return { blocks, specs, lines, rows, notes, lazy, covers };
     };
 
@@ -540,7 +556,7 @@ export function SheetStage({
       resize.disconnect();
       mutations.disconnect();
     };
-  }, [base, marginsPx, columns, layout, breakBeforeH1, scope, setSpacers, firstNumber]);
+  }, [base, marginsPx, columns, layout, breakBeforeH1, h1Break, scope, setSpacers, firstNumber]);
 
   // Affichage des feuilles.
   const { pagination } = state;

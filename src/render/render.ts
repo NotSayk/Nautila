@@ -19,7 +19,7 @@ import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
 import { applyPatchToBlocks } from "../data/pagePatch";
 import { editsToApply, markApplied, readPendingEdits } from "../data/pendingEdits";
 import { pageLayout, type PageFont, type PageLayout } from "../data/pages";
-import { applyDocStyleChange, readDocStyle } from "../editor/docStyle";
+import { applyDocStyleChange, readDocStyle, resolveDocStyle } from "../editor/docStyle";
 import { inkArray, inkByBlock } from "../editor/ink";
 import { knownLanguages, markdownBlocks } from "../editor/markdownBlocks";
 import { schema } from "../editor/schema";
@@ -36,6 +36,7 @@ import {
   type ExportFile,
 } from "../export/html";
 import { cleanPrintSettings } from "../export/printSettings";
+import { withPrintLayout } from "../export/printLayout";
 import { translate, type Key, type Lang } from "../i18n";
 import { fromBase64 } from "../util/base64";
 
@@ -197,7 +198,10 @@ window.nautilaRender = async (input) => {
     wide: !!input.page.full_width,
     cover: input.page.cover,
   };
-  const html = renderPageHtml(meta, blocks, sources, t, input.lang, css);
+  // Titres "auto", images ajustées ou flottantes : décidés d'après les mesures du document (printLayout.ts).
+  const html = await withPrintLayout(renderPageHtml(meta, blocks, sources, t, input.lang, css), chosen, {
+    autoH1: resolveDocStyle(look.docStyle).headings?.h1?.pageBreakBefore === "auto",
+  });
 
   const anchors: Record<string, string> = {};
   let toc = false;

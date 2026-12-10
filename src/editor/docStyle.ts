@@ -30,7 +30,18 @@ export type HeadingStyle = {
   italic?: boolean;
   uppercase?: boolean;
   align?: "left" | "center" | "right";
+  /**
+   * Titres de niveau 1 seulement : "always" chacun commence une nouvelle page ; "auto" seulement
+   * si la page en cours est remplie à plus de AUTO_BREAK_FILL (sinon un espace au-dessus) ;
+   * "never" (par défaut) aucun saut.
+   */
+  pageBreakBefore?: PageBreakBefore;
 };
+
+export const PAGE_BREAK_BEFORE = ["always", "auto", "never"] as const;
+export type PageBreakBefore = (typeof PAGE_BREAK_BEFORE)[number];
+/** "auto" : un titre de niveau 1 change de page au-delà de cette part de la page remplie. */
+export const AUTO_BREAK_FILL = 0.6;
 
 export const CODE_STYLES = ["default", "plain", "subtle", "bordered"] as const;
 export type CodeStyle = (typeof CODE_STYLES)[number];
@@ -48,7 +59,15 @@ export type TableStyle = {
   stripes?: boolean;
   /** #rrggbb */
   borderColor?: string;
+  /** "auto" (par défaut) : largeur du contenu ; "full" : toute la largeur du texte. */
+  width?: TableWidth;
 };
+
+export const TABLE_WIDTHS = ["auto", "full"] as const;
+export type TableWidth = (typeof TABLE_WIDTHS)[number];
+
+/** Sommaire : niveaux de titre retenus par défaut (1 à `depth`) ; absent : tous. */
+export type TocStyle = { depth?: number };
 
 export type DocStyle = {
   /** Thème de départ ; les autres valeurs le surchargent. */
@@ -72,6 +91,7 @@ export type DocStyle = {
   /** Couleurs de la coloration syntaxique des blocs de code (oui par défaut). */
   codeHighlight?: boolean;
   table?: TableStyle;
+  toc?: TocStyle;
   header?: Band;
   footer?: Band;
   /** En-tête et pied de page aussi sur les pages de garde (non par défaut). */
@@ -108,7 +128,7 @@ function cleanMargins(v: unknown): Margins | undefined {
     : undefined;
 }
 
-function cleanHeading(v: unknown): HeadingStyle | undefined {
+function cleanHeading(v: unknown, level: HeadingLevel): HeadingStyle | undefined {
   const h = obj(v);
   if (!h) return undefined;
   return compact({
@@ -118,6 +138,7 @@ function cleanHeading(v: unknown): HeadingStyle | undefined {
     italic: bool(h.italic),
     uppercase: bool(h.uppercase),
     align: oneOf(["left", "center", "right"] as const, h.align),
+    pageBreakBefore: level === "h1" ? oneOf(PAGE_BREAK_BEFORE, h.pageBreakBefore) : undefined,
   });
 }
 
@@ -147,7 +168,7 @@ export function cleanDocStyle(raw: unknown): DocStyle {
     textColor: hex(r.textColor),
     accentColor: hex(r.accentColor),
     headings: headings
-      ? compact(Object.fromEntries(HEADING_LEVELS.map((l) => [l, cleanHeading(headings[l])])))
+      ? compact(Object.fromEntries(HEADING_LEVELS.map((l) => [l, cleanHeading(headings[l], l)])))
       : undefined,
     align: oneOf(["left", "justify"] as const, r.align),
     inlineCode: oneOf(INLINE_CODE_STYLES, r.inlineCode),
@@ -159,8 +180,10 @@ export function cleanDocStyle(raw: unknown): DocStyle {
           header: oneOf(TABLE_HEADERS, table.header),
           stripes: bool(table.stripes),
           borderColor: hex(table.borderColor),
+          width: oneOf(TABLE_WIDTHS, table.width),
         })
       : undefined,
+    toc: obj(r.toc) ? compact({ depth: num(obj(r.toc)!.depth, 1, 6, 1) }) : undefined,
     header: band(r.header),
     footer: band(r.footer),
     bandsOnCover: bool(r.bandsOnCover),
@@ -327,6 +350,10 @@ type Targets = {
   stripeRows: string[];
   quote: string[];
   toc: string[];
+  /** Entrées d'un sommaire sans niveaux propres, par niveau (data-level). */
+  tocEntries: string[];
+  /** Tableaux sans largeur propre. */
+  autoTables: string[];
   band: string[];
   coverTitle: string[];
 };
@@ -347,9 +374,10 @@ const EDITOR: Targets = {
     '.bn-editor .bn-block-content[data-content-type="paragraph"]:not([data-text-alignment])',
     '.bn-editor .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"]):not([data-text-alignment])',
   ],
-  headings: { h1: bnHeading(1), h2: bnHeading(2), h3: bnHeading(3), h4: bnHeading(4) },
+  headings: { h1: [...bnHeading(1), ".bn-editor .toc-title"], h2: bnHeading(2), h3: bnHeading(3), h4: bnHeading(4) },
   allHeadings: [
     '.bn-editor .bn-block-content[data-content-type="heading"]',
+    ".bn-editor .toc-title",
     ".page-title",
     ".bn-editor :is(.nt-cover-title, .nt-cover-subtitle)",
   ],
@@ -364,6 +392,8 @@ const EDITOR: Targets = {
   stripeRows: [".bn-editor table tr:nth-child(2n+3) > :is(td, th)"],
   quote: ['.bn-editor .bn-block-content[data-content-type="quote"] blockquote'],
   toc: [".bn-editor .toc button"],
+  tocEntries: [".bn-editor .toc:not([data-levels]) button"],
+  autoTables: [".bn-editor table"],
   band: [".sheet-band"],
   coverTitle: [".bn-editor .nt-cover-title"],
 };
@@ -390,6 +420,8 @@ const EXPORT: Targets = {
   ],
   quote: [".page blockquote"],
   toc: [".page .toc a"],
+  tocEntries: [".page .toc:not([data-levels]) a"],
+  autoTables: [".page .table > table:not([data-width])"],
   band: [],
   coverTitle: [".page .nt-cover-title"],
 };
@@ -547,6 +579,24 @@ export function docStyleCss(style: DocStyle, target: "editor" | "export", scope:
   else if (tb.header === "plain") rule(T.headCells, ["font-weight: inherit", "background: none"]);
   if (tb.stripes) rule(T.stripeRows, [`background: ${tint(tb.borderColor ?? "#787774", 0.08)}`]);
   if (tb.header || tb.stripes) rule(T.cells, ["-webkit-print-color-adjust: exact", "print-color-adjust: exact"]);
+  if (tb.width === "full") rule(T.autoTables, ["width: 100%"]);
+
+  // Sommaire : niveaux retenus par défaut (un sommaire qui choisit ses niveaux garde les siens).
+  const depth = s.toc?.depth;
+  if (depth && depth < 6)
+    rule(
+      T.tocEntries.flatMap((x) => Array.from({ length: 6 - depth }, (_, k) => `${x}[data-level="${depth + k + 1}"]`)),
+      ["display: none"],
+    );
+
+  // Titres de niveau 1 sur une nouvelle page (PDF ; les feuilles à l'écran le font dans Sheet.tsx).
+  const h1Break = s.headings?.h1?.pageBreakBefore;
+  if (target === "export" && h1Break === "always")
+    rules.push(
+      `@media print { ${scope} .page h2.h1:not(header + h2.h1) { break-before: page !important; page-break-before: always !important; } }`,
+    );
+  // "auto" : sans changer de page, le titre garde un espace au-dessus (les sauts sont choisis par printLayout.ts).
+  if (target === "export" && h1Break === "auto") rule([".page h2.h1:not(.toc-title)"], ["margin-top: 2.2em"]);
 
   // Sommaire et en-têtes à l'écran
   if (s.textColor) rule(T.toc, [`color: ${s.textColor}`]);
