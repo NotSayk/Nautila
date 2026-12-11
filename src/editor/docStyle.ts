@@ -86,6 +86,13 @@ export type DocStyle = {
   headings?: Partial<Record<HeadingLevel, HeadingStyle>>;
   /** Alignement du texte courant. */
   align?: "left" | "justify";
+  /**
+   * Langue du document (« fr », « en », « fr-CA »…) : typographie (espaces insécables du français)
+   * et coupure des mots. Absente : la langue de l'interface.
+   */
+  lang?: string;
+  /** Coupure des mots du texte courant. Absente : oui quand le texte est justifié. */
+  hyphenate?: boolean;
   inlineCode?: InlineCodeStyle;
   codeBlock?: CodeStyle;
   /** Couleurs de la coloration syntaxique des blocs de code (oui par défaut). */
@@ -104,6 +111,8 @@ export type DocStyle = {
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
+/** Étiquette de langue (BCP 47 simplifiée) : fr, en, fr-ca, pt-br… */
+export const LANG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
 const hex = (v: unknown) => (typeof v === "string" && HEX.test(v) ? v.toLowerCase() : undefined);
 const num = (v: unknown, min: number, max: number, step = 0.5) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v / step) * step)) : undefined;
@@ -171,6 +180,8 @@ export function cleanDocStyle(raw: unknown): DocStyle {
       ? compact(Object.fromEntries(HEADING_LEVELS.map((l) => [l, cleanHeading(headings[l], l)])))
       : undefined,
     align: oneOf(["left", "justify"] as const, r.align),
+    lang: typeof r.lang === "string" && LANG.test(r.lang) ? r.lang.toLowerCase() : undefined,
+    hyphenate: bool(r.hyphenate),
     inlineCode: oneOf(INLINE_CODE_STYLES, r.inlineCode),
     codeBlock: oneOf(CODE_STYLES, r.codeBlock),
     codeHighlight: bool(r.codeHighlight),
@@ -282,6 +293,15 @@ export function resolveDocStyle(style: DocStyle): DocStyle {
   return { ...mergeDocStyle(base, own as Record<string, unknown>), ...(theme ? { theme } : {}) };
 }
 
+/**
+ * Langue du document (celle de l'interface par défaut) et coupure des mots du texte courant (par
+ * défaut : quand il est justifié).
+ */
+export function docText(style: DocStyle, uiLang: string): { lang: string; hyphenate: boolean } {
+  const s = resolveDocStyle(cleanDocStyle(style));
+  return { lang: s.lang ?? uiLang, hyphenate: s.hyphenate ?? s.align === "justify" };
+}
+
 /** Vrai si le style ne change rien au rendu habituel. */
 export const isDefaultDocStyle = (style: DocStyle) =>
   Object.keys(resolveDocStyle(style)).filter((k) => k !== "theme").length === 0;
@@ -385,6 +405,10 @@ type Targets = {
   autoTables: string[];
   band: string[];
   coverTitle: string[];
+  /** Texte courant, où les mots peuvent être coupés. */
+  hyphenText: string[];
+  /** Jamais de coupure : titres, tableaux, code, légendes, sommaire, intertitres. */
+  noHyphens: string[];
 };
 
 const bnHeading = (n: number) =>
@@ -425,6 +449,10 @@ const EDITOR: Targets = {
   autoTables: ['.bn-editor [data-content-type="table"]:not([data-table-width]) table'],
   band: [".sheet-band"],
   coverTitle: [".bn-editor .nt-cover-title"],
+  hyphenText: [
+    '.bn-editor .bn-block-content:is([data-content-type="paragraph"], [data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"], [data-content-type="quote"])',
+  ],
+  noHyphens: [".bn-editor .bn-inline-content code", ".bn-editor :is(td, th)"],
 };
 
 const EXPORT: Targets = {
@@ -453,6 +481,11 @@ const EXPORT: Targets = {
   autoTables: [".page .table > table:not([data-width])"],
   band: [],
   coverTitle: [".page .nt-cover-title"],
+  hyphenText: [".page p", ".page li", ".page blockquote", ".page dd"],
+  noHyphens: [
+    ".page :is(h1, h2, h3, h4, h5, h6, td, th, pre, code, figcaption, nav, summary, .nt-cover, p.lead)",
+    ".page :is(td, th, figcaption, nav, .nt-cover) *",
+  ],
 };
 
 /** Fond très léger tiré d'une couleur (lignes zébrées, en-têtes de tableau). */
@@ -501,7 +534,22 @@ export function docStyleCss(style: DocStyle, target: "editor" | "export", scope:
         ? [`padding-bottom: ${s.paragraphSpacing}pt`]
         : ["margin-top: 0", `margin-bottom: ${s.paragraphSpacing}pt`],
     );
-  if (s.align === "justify") rule(T.justify, ["text-align: justify", "hyphens: auto", "-webkit-hyphens: auto"]);
+  if (s.align === "justify") rule(T.justify, ["text-align: justify"]);
+  // Coupure des mots du texte courant (oui par défaut quand il est justifié), trois lettres au moins de
+  // chaque côté ; en français, l'export place lui-même les coupures possibles (voir typography.ts).
+  if (s.hyphenate ?? s.align === "justify") {
+    rule(T.hyphenText, [
+      "hyphens: auto",
+      "-webkit-hyphens: auto",
+      "hyphenate-limit-chars: 6 3 3",
+      "-webkit-hyphenate-limit-before: 3",
+      "-webkit-hyphenate-limit-after: 3",
+    ]);
+    rule(T.noHyphens, ["hyphens: manual", "-webkit-hyphens: manual"]);
+  } else if (s.hyphenate === false) rule(T.hyphenText, ["hyphens: manual", "-webkit-hyphens: manual"]);
+  // Code en ligne d'un texte justifié : ses espaces gardent leur chasse, la justification se reporte
+  // sur les espaces du texte autour (le code peut toujours passer à la ligne).
+  if (s.align === "justify") rule(T.inlineCode, ["text-justify: none"]);
 
   // Titres
   rule(T.allHeadings, [fonts.headings && `font-family: ${fontStack(fonts.headings)}`]);

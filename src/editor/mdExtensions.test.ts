@@ -176,6 +176,8 @@ describe("extensions Markdown de mise en page", () => {
     const [first, second, third] = blocksWithExtensions(md, parse, 600);
     expect(first.props).toMatchObject({ tableWidth: 100 });
     expect((first.content as { columnWidths: number[] }).columnWidths).toEqual([300, 90, 210]);
+    // Parts écrites gardées telles quelles, avec les largeurs qu'elles ont données (read_page).
+    expect(first.props).toMatchObject({ tableColumns: "50% 15% 35%", tableColumnsPx: "300 90 210" });
     expect(second.props).toMatchObject({ tableWidth: 60 });
     expect(third.props?.tableWidth).toBeUndefined();
     // « largeur pleine », et des colonnes seules : pleine largeur.

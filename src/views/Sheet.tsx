@@ -18,7 +18,7 @@ import {
 import type { PageLayout } from "../data/pages";
 import { bandPreview, PAPER_FORMATS, type Band, type BandContext, type Margins } from "../export/printSettings";
 import { blockSpacers, naturalOffset, type TextSpacer } from "../editor/pageFlow";
-import { isLeadInElement } from "../export/leadIn";
+import { ANNOUNCED, CODE_LINES, codeLines, isAnnounceElement, isLeadInElement, SMALL_CODE } from "../export/leadIn";
 import { LEAD_TARGETS, SMALL_TABLE } from "../export/html";
 import { AUTO_BREAK_FILL, type PageBreakBefore } from "../editor/docStyle";
 import type { NautilaEditor } from "../editor/schema";
@@ -334,7 +334,9 @@ export function SheetStage({
       const covers = new Set<string>();
       let noteNumber = 0;
       const leads = new Set<number>();
-      const types: string[] = [];
+      const announces = new Set<number>();
+      // Type de chaque bloc mesuré (mêmes indices que `blocks`, titre de la page compris).
+      const types: string[] = blocks.map(() => "");
       const pendingNotes: { block: FlowBlock; key: string; offset: number }[] = [];
       for (const outer of el.querySelectorAll<HTMLElement>(".bn-editor > .bn-block-group > .bn-block-outer")) {
         const id = outer.dataset.id;
@@ -371,10 +373,14 @@ export function SheetStage({
             else if (h1Break === "auto") block.autoBreak = AUTO_BREAK_FILL;
           }
         } else if (type === "paragraph" && content && isLeadInElement(content)) leads.add(blocks.length);
+        else if (type === "paragraph" && content && isAnnounceElement(content)) announces.add(blocks.length);
         types.push(type);
         // Lignes (ou rangées) mesurées seulement si le bloc tombe en bas d'une feuille (voir run).
         const splitHere = columns === 1 && !block.kind;
-        if (splitHere && SPLITTABLE.has(type))
+        // Code : un petit bloc n'est pas coupé, un long garde trois lignes de chaque côté (comme à l'impression).
+        const code = type === "codeBlock" ? codeLines(content?.querySelector("pre")?.textContent ?? "") : 0;
+        if (code > SMALL_CODE) block.keepLines = CODE_LINES;
+        if (splitHere && SPLITTABLE.has(type) && (type !== "codeBlock" || code > SMALL_CODE))
           lazy.set(id, () => {
             const found = measureLines(outer, scale, own);
             if (found.length > 1) {
@@ -433,6 +439,8 @@ export function SheetStage({
       }
       // Intertitre (paragraphe court en gras) : gardé avec un tableau, une liste, du code ou un paragraphe.
       for (const k of leads) if (LEAD_TARGETS.has(types[k + 1] ?? "")) blocks[k].keepWithNext = true;
+      // Paragraphe court qui finit par « : » : gardé avec le code, le tableau ou la liste qu'il annonce.
+      for (const k of announces) if (ANNOUNCED.has(types[k + 1] ?? "")) blocks[k].keepWithNext = true;
       return { blocks, specs, lines, rows, notes, lazy, covers };
     };
 

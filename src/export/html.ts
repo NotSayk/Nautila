@@ -12,7 +12,8 @@ import type { PageFont } from "../data/pages";
 import { cleanFont, cleanFontSize, STYLE_FONTS } from "../data/styles";
 import { citeLabel, type Reference } from "../data/refs";
 import type { Key, Lang } from "../i18n";
-import { LEAD_MAX } from "./leadIn";
+import { ANNOUNCED, codeLines, isAnnounceText, LEAD_MAX, SMALL_CODE } from "./leadIn";
+import { isFrench, typesetHtml } from "./typography";
 import { imageWidthPercent, resolveComments, tocRange } from "../editor/mdExtensions";
 
 export type ExportBlock = {
@@ -138,10 +139,16 @@ type Ctx = {
 // ---------- Contenu en ligne ----------
 type Styles = Record<string, unknown>;
 
+/**
+ * Mot du code en ligne qu'on ne coupe pas à son trait d'union ou à sa barre (`--all`, `src/app`) :
+ * il passe entier à la ligne suivante (s'il n'est pas trop long pour cela).
+ */
+const UNBROKEN = /(?<![^\s>])(?=[^\s<]*[-/])[^\s<]{2,30}(?![^\s<])/g;
+
 function styledText(text: string, styles: Styles = {}): string {
   let html = escapeHtml(text).replace(/\n/g, "<br>");
   if (!html) return "";
-  if (styles.code) html = `<code>${html}</code>`;
+  if (styles.code) html = `<code>${html.replace(UNBROKEN, '<span class="nt-nobr">$&</span>')}</code>`;
   if (styles.bold) html = `<strong>${html}</strong>`;
   if (styles.italic) html = `<em>${html}</em>`;
   if (styles.underline) html = `<u>${html}</u>`;
@@ -381,8 +388,10 @@ function renderCode(b: ExportBlock, ctx: Ctx): string {
         )
         .join("\n")
     : escapeHtml(code);
-  return `<pre class="code" data-language="${escapeHtml(language)}"><code>${body}</code></pre>`;
+  const keep = codeLines(code) <= SMALL_CODE ? " nt-keep" : "";
+  return `<pre class="code${keep}" data-language="${escapeHtml(language)}"><code>${body}</code></pre>`;
 }
+
 
 type Cell = { type?: string; content?: unknown; props?: Record<string, unknown> };
 
@@ -709,13 +718,17 @@ export const LEAD_TARGETS = new Set([
 ]);
 const leadsInto = (next: ExportBlock | undefined) => !!next && LEAD_TARGETS.has(next.type);
 
+/** Paragraphe court qui finit par « : » devant un bloc de code, un tableau ou une liste (voir leadIn.ts). */
+const announces = (b: ExportBlock, next: ExportBlock | undefined) =>
+  !!next && ANNOUNCED.has(next.type) && isAnnounceText(plainText(b.content, emptySources()));
+
 function renderBlock(b: ExportBlock, ctx: Ctx): string {
   const style = styleAttr(blockStyle(b.props));
   switch (b.type) {
     case "paragraph":
       return (
         (hasContent(b.content)
-          ? `<p${isLeadIn(b.content) && leadsInto(ctx.next) ? ` class="lead"` : ""}${style}>${inline(b.content, ctx)}</p>`
+          ? `<p${(isLeadIn(b.content) && leadsInto(ctx.next)) || announces(b, ctx.next) ? ` class="lead"` : ""}${style}>${inline(b.content, ctx)}</p>`
           : "") + children(b, ctx)
       );
     case "heading":
@@ -918,15 +931,29 @@ export function renderPageHtml(
   lang: Lang,
   /** Feuille de style ajoutée après celle de l'export (style de texte, réglages d'impression). */
   extraCss = "",
+  /**
+   * Langue du document (celle de l'interface par défaut) et coupure des mots du texte courant (voir
+   * docText) : typographie appliquée au rendu (typography.ts).
+   */
+  text: { lang: string; hyphenate: boolean } = { lang, hyphenate: false },
 ): string {
   const title = page.title.trim() || t("untitled");
+  const typesetting = { french: isFrench(text.lang), hyphenate: text.hyphenate && isFrench(text.lang) };
   const cover = renderCover(page.cover, sources);
   const tags = page.tags.length
     ? `<div class="tags">${page.tags.map((tag) => `<span class="tag tag-gray">#${escapeHtml(tag)}</span>`).join("")}</div>`
     : "";
-  const classes = ["page", page.small && "small", page.wide && "wide", cover && "has-cover"].filter(Boolean).join(" ");
+  const classes = [
+    "page",
+    page.small && "small",
+    page.wide && "wide",
+    cover && "has-cover",
+    typesetting.hyphenate && "nt-hyphenated",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return `<!doctype html>
-<html lang="${lang}">
+<html lang="${escapeHtml(text.lang)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -936,8 +963,11 @@ export function renderPageHtml(
 </head>
 <body>
 ${cover}<main class="${classes}" style="font-family:${escapeHtml(FONTS[page.font] ?? FONTS.sans)}">
-<header>${page.icon ? `<div class="page-icon">${escapeHtml(page.icon)}</div>` : page.iconSvg ? `<div class="page-icon">${page.iconSvg}</div>` : ""}<h1 class="title">${escapeHtml(title)}</h1>${tags}</header>
-${renderBlocksHtml(blocks, sources, t)}
+${typesetHtml(
+  `<header>${page.icon ? `<div class="page-icon">${escapeHtml(page.icon)}</div>` : page.iconSvg ? `<div class="page-icon">${page.iconSvg}</div>` : ""}<h1 class="title">${escapeHtml(title)}</h1>${tags}</header>
+${renderBlocksHtml(blocks, sources, t)}`,
+  typesetting,
+)}
 </main>
 </body>
 </html>
@@ -991,7 +1021,11 @@ html, body { margin: 0; background: #fff; }
 .quote-children { padding-left: 0.5em; }
 .page hr { margin: 1.4em 0; border: 0; border-top: 1px solid #e3e2df; }
 .page code { padding: 0.15em 0.35em; border-radius: 4px; background: rgba(135, 131, 120, 0.15); color: #c4372f;
-  font-family: ${MONO}; font-size: 0.86em; }
+  font-family: ${MONO}; font-size: 0.86em; text-justify: none; }
+.page code .nt-nobr { white-space: nowrap; }
+/* Coupures des mots déjà placées par l'export (typography.ts) : le navigateur n'en ajoute pas d'autres,
+   selon ses propres dictionnaires (« CodeIgniter », et un rendu qui ne dépend pas de la machine). */
+html body .page.nt-hyphenated :is(p, li, blockquote, dd) { hyphens: manual !important; -webkit-hyphens: manual !important; }
 .page pre.code { margin: 0.6em 0; padding: 16px 18px; border-radius: 6px; background: #f7f7f5; color: #24292e;
   font-family: ${MONO}; font-size: 0.85em; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 .page pre.code code { padding: 0; background: none; color: inherit; font-size: inherit; }
@@ -1112,6 +1146,9 @@ details.toggle > summary > h5, details.toggle > summary > h6 { display: inline; 
   .page .table.nt-keep { break-inside: avoid; page-break-inside: avoid; }
   /* Paragraphe de trois lignes : entier plutôt qu'une ligne seule (marqué par printLayout.ts). */
   .page .nt-lines3 { break-inside: avoid; page-break-inside: avoid; }
+  /* Code : un petit bloc passe entier sur la page suivante, un long garde trois lignes de chaque côté. */
+  .page pre.code.nt-keep { break-inside: avoid; page-break-inside: avoid; }
+  .page pre.code { orphans: 3; widows: 3; }
   /* Coupures choisies par la mise en page mesurée (printLayout.ts). */
   .page .nt-break-before { break-before: page; page-break-before: always; }
   .page .table, .page pre.code, .math-block { overflow: visible; }

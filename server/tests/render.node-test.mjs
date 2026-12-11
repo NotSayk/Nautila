@@ -187,4 +187,48 @@ describe("rendu imprimé (render_page)", () => {
       await srv.stop();
     }
   });
+
+  it("ne coupe pas un petit bloc de code en bas de page, et garde trois lignes de chaque côté d'un long", async (t) => {
+    if (!existsSync(`${DIST}/render.html`)) return t.skip("application non construite (npm run build)");
+    const srv = await start({ STATIC_DIR: DIST });
+    try {
+      const reg = await call(srv.url, "/api/register", { body: { username: "code", password: PASSWORD } });
+      const { json } = await call(srv.url, "/api/token", { token: reg.json.token });
+      const mcp = (name, args) =>
+        call(srv.url, "/mcp", {
+          token: json.token,
+          body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        }).then((res) => res.json.result);
+      const created = await mcp("create_page", { title: "", markdown: "Brouillon", layout: "a4" });
+      const { id } = JSON.parse(created.content[0].text);
+      // Mots-clés colorés (rouge de la coloration syntaxique) : une ligne de code = une part du rouge.
+      const KEYWORD = [215, 58, 73];
+      const redByPage = async (space, lines) => {
+        const code = Array.from({ length: lines }, (_, i) => `const v${i} = ${i};`).join("\n");
+        const markdown = `<!-- espace: ${space}mm -->\n\n\`\`\`js\n${code}\n\`\`\`\n\nFin.`;
+        const updated = await mcp("update_page", { page_id: id, markdown });
+        assert.equal(updated.isError, undefined, JSON.stringify(updated));
+        const png = await mcp("render_page", { page_id: id, format: "png", pages: "1-2", scale: 1 });
+        if (png.isError && /Rendu indisponible/.test(png.content[0].text)) return null;
+        assert.equal(png.isError, undefined, JSON.stringify(png).slice(0, 500));
+        return png.content.slice(1).map((c) => countColor(Buffer.from(c.data, "base64"), KEYWORD, 150));
+      };
+      // Bloc de 3 lignes à cheval sur le bas de la page 1 (226 à 234 mm d'espace avant lui :
+      // Chromium le coupait en 2 + 1) : il passe entier sur la page 2.
+      for (const space of [226, 230, 234]) {
+        const red = await redByPage(space, 3);
+        if (!red) return t.skip("Chromium indisponible");
+        assert.ok(red[0] + red[1] > 0, JSON.stringify(red));
+        assert.ok(red[0] === 0 || red[1] === 0, `espace ${space} mm : bloc coupé ${JSON.stringify(red)}`);
+      }
+      // Bloc de 12 lignes coupé : trois lignes au moins de chaque côté.
+      for (const space of [196, 204, 212, 220, 228]) {
+        const [a, b] = await redByPage(space, 12);
+        const shortest = Math.min(a, b) / (a + b);
+        assert.ok(shortest === 0 || shortest >= 2.5 / 12, `espace ${space} mm : ${JSON.stringify([a, b])}`);
+      }
+    } finally {
+      await srv.stop();
+    }
+  });
 });

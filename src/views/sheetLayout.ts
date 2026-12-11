@@ -49,6 +49,8 @@ export type FlowBlock = {
   lines?: number[];
   /** Coupé en décalant ses rangées (tableau) : la suite du flux n'est pas poussée. */
   splitByTransform?: boolean;
+  /** Lignes à garder au moins de chaque côté d'une coupure (bloc de code : 3) ; sinon selon sa longueur. */
+  keepLines?: number;
   footnotes?: FlowFootnote[];
 };
 
@@ -103,6 +105,7 @@ type Unit = {
   breakAfter?: boolean;
   lines?: number[];
   splitByTransform?: boolean;
+  keepLines?: number;
   footnotes: FlowFootnote[];
 };
 
@@ -142,6 +145,7 @@ function units(blocks: FlowBlock[]): Unit[] {
         breakAfter: b.breakAfter,
         lines: b.lines?.filter((l) => l > 0.5 && l < b.height - 0.5),
         splitByTransform: b.splitByTransform,
+        keepLines: b.keepLines,
         footnotes: [...(b.footnotes ?? [])],
       });
   }
@@ -328,12 +332,13 @@ export function paginate(blocks: FlowBlock[], specs: PageSpec[]): Pagination {
 
   /**
    * Dernier début de ligne où couper le bloc (depuis `from`, posé en `at`) pour que le morceau tienne,
-   * avec au moins deux lignes de chaque côté pour un paragraphe de quatre lignes ou plus.
+   * avec au moins deux lignes de chaque côté pour un paragraphe de quatre lignes ou plus (ou
+   * `keepLines`, pour un bloc de code).
    */
   function splitPoint(u: Unit, from: number, at: number): number | null {
     const lines = u.lines ?? [];
     const total = lines.length + 1;
-    const keepLines = total >= 4 ? 2 : 1;
+    const keepLines = u.keepLines ?? (total >= 4 ? 2 : 1);
     const inRange = lines.filter((l) => l > from + 0.5);
     for (let j = inRange.length - 1; j >= 0; j--) {
       const cut = inRange[j];

@@ -65,6 +65,8 @@ export type BlockAttrs = {
   tableWidth?: number;
   /** Tableau : parts de chaque colonne (en %, ramenées à 100). */
   columns?: number[];
+  /** Tableau : ces parts telles qu'écrites (« 42% 13% 45% »), rendues telles quelles par read_page. */
+  columnsText?: string;
 };
 
 export type Piece =
@@ -254,6 +256,7 @@ function parseTableAttrs(text: string): BlockAttrs | null {
       const values = shares.map((v) => /^(\d+(?:[.,]\d+)?)%?$/.exec(v)?.[1]).map((v) => Number(v?.replace(",", ".")));
       if (!values.length || values.some((v) => !Number.isFinite(v) || v <= 0)) return null;
       attrs.columns = values.slice(0, 50);
+      attrs.columnsText = shares.slice(0, 50).join(" ");
       continue;
     }
     return null;
@@ -457,7 +460,11 @@ function applyAttrs(block: LooseBlock, attrs: BlockAttrs, contentWidth: number) 
       const shares = Array.from({ length: count }, (_, i) => attrs.columns![i] ?? attrs.columns![attrs.columns!.length - 1]);
       const total = shares.reduce((a, b) => a + b, 0);
       const width = (contentWidth * attrs.tableWidth) / 100;
-      block.content = { ...content, columnWidths: shares.map((v) => Math.max(20, Math.round((width * v) / total))) };
+      const widths = shares.map((v) => Math.max(20, Math.round((width * v) / total)));
+      block.content = { ...content, columnWidths: widths };
+      // Parts écrites, gardées telles quelles tant que les colonnes ne sont pas redimensionnées.
+      props.tableColumns = attrs.columnsText ?? "";
+      props.tableColumnsPx = widths.join(" ");
     }
   }
   block.props = props;

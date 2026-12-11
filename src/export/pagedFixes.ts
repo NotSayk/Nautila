@@ -10,8 +10,9 @@
  *   garde, ils faisaient commencer le document par une page blanche ;
  * - un mot n'est jamais coupé entre deux pages : Paged.js coupait un mot coupé en fin de ligne
  *   (césure) à la lettre près, et le trait d'union disparaissait (« on mé » / « langerait ») ;
- * - deux lignes au moins de chaque côté d'un paragraphe coupé, deux rangées au moins de chaque côté
- *   d'un tableau coupé, comme sur les feuilles à l'écran : Paged.js ignore orphans et widows ;
+ * - deux lignes au moins de chaque côté d'un paragraphe coupé (trois pour un bloc de code), deux
+ *   rangées au moins de chaque côté d'un tableau coupé, comme sur les feuilles à l'écran : Paged.js
+ *   ignore orphans et widows ;
  * - un titre (et un intertitre en gras) reste avec ce qui le suit, même quand plusieurs titres se
  *   suivent : Paged.js n'en gardait qu'un ;
  * - un bloc qui ne doit pas être coupé (break-inside: avoid : rangée de tableau, encadré, image
@@ -24,6 +25,8 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { CODE_LINES, codeLines } from "./leadIn";
 
 /** Ce que Paged.js expose dans la fenêtre du cadre (window.Paged). */
 type PagedModule = {
@@ -393,18 +396,26 @@ class PageCut {
     const midLine = prior !== null && Math.abs(prior - breakKey) < tolerance;
     const lines = lineKeys(block, tolerance, b).filter((k) => k < breakKey - tolerance);
     const above = lines.length + (midLine ? 1 : 0);
-    if (above < 2) return this.before(block) ?? atWord;
+    // Lignes à garder de chaque côté : deux, trois pour un bloc de code (voir leadIn.ts).
+    const code = block.tagName === "PRE";
+    const keep = code ? CODE_LINES : 2;
+    if (above < keep) return this.before(block) ?? atWord;
     // Lignes passant sur la page suivante, d'après la longueur du texte : dans les colonnes de
     // débordement, Firefox ne le dispose pas comme il le sera sur la page.
     const width = block.getBoundingClientRect().width;
     const range = block.ownerDocument.createRange();
     let tail = 0;
+    let tailText = "";
     for (const node of index < 0 ? [] : nodes.slice(index)) {
       range.selectNodeContents(node);
       if (node === text) range.setStart(node, at);
       for (const r of range.getClientRects()) tail += r.width;
+      tailText += node === text ? node.data.slice(at) : node.data;
     }
-    const below = Math.max(1, Math.ceil(tail / Math.max(1, width) - 0.02));
+    // (le code va à la ligne à chaque saut de ligne : ses lignes se comptent)
+    const below = code
+      ? codeLines(tailText)
+      : Math.max(1, Math.ceil(tail / Math.max(1, width) - 0.02));
     // Le reste du paragraphe n'est connu que s'il a été placé sur la page ; Paged.js a pu s'arrêter
     // avant la fin, mais s'il n'en manque que quelques caractères, ils tiennent sur la dernière ligne.
     const source = this.fixes.source(block);
@@ -413,10 +424,12 @@ class PageCut {
     const here = squash(block.textContent);
     const found = source && here ? whole.lastIndexOf(here) : -1;
     const complete = found >= 0 && whole.length - (found + here.length) <= 12;
-    if (complete && below < 2) {
-      // Une ligne de plus passe sur la page suivante : celle de la coupure, ou la précédente.
-      if (above - 1 < 2) return this.before(block) ?? atWord;
-      const pos = lineStart(block, midLine ? breakKey : lines[lines.length - 1], tolerance, b);
+    if (complete && below < keep) {
+      // Des lignes de plus passent sur la page suivante : celle de la coupure, puis les précédentes.
+      const more = keep - below;
+      if (above - more < keep) return this.before(block) ?? atWord;
+      const keys = midLine ? [...lines, breakKey] : lines;
+      const pos = lineStart(block, keys[keys.length - more], tolerance, b);
       if (pos) return this.from((r) => setStartAt(r, pos.node, pos.offset));
     }
     return atWord;

@@ -41,6 +41,7 @@
     "@shikijs/themes": "^4.6.0",
     "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
     "fflate": "^0.8.3",
+    "hyphen": "^1.14.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.72.0",
     "mammoth": "^1.13.0",

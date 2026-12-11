@@ -16,7 +16,7 @@ const MARKDOWN = [
   "Merci à toute l'équipe.",
   "# Introduction",
   "Texte de l'introduction.",
-  "<!-- tableau: largeur 100%, colonnes 50% 15% 35% -->\n| Élément | Quantité | Commentaire |\n| --- | --- | --- |\n| A | 1 | Valeur |\n| B | 2 | Valeur |",
+  "<!-- tableau: largeur 100%, colonnes 42% 13% 45% -->\n| Élément | Quantité | Commentaire |\n| --- | --- | --- |\n| A | 1 | Valeur |\n| B | 2 | Valeur |",
   "| Sans | Réglage |\n| --- | --- |\n| x | y |",
   "<!-- image: largeur 100%, centre, ajuster 70%, flottante -->\n![Figure 1 : schéma](https://exemple.fr/schema.png)",
   "<!-- image: largeur 60%, centre -->\n![Figure 2 : détail](https://exemple.fr/detail.png)",
@@ -30,6 +30,8 @@ const STYLE = {
   toc: { depth: 2 },
   table: { width: "full", borders: "all", header: "shaded" },
   headings: { h1: { pageBreakBefore: "always" } },
+  lang: "fr",
+  hyphenate: false,
 };
 
 async function browser() {
@@ -106,7 +108,7 @@ describe("éditeur de l'application", () => {
       );
       assert.ok(labels.includes("Levels 1–2"), JSON.stringify(labels));
       assert.ok(labels.includes("not in contents"), JSON.stringify(labels));
-      assert.ok(labels.includes("Width 100% · columns 50 / 15 / 35%"), JSON.stringify(labels));
+      assert.ok(labels.includes("Width 100% · columns 42 / 13 / 45%"), JSON.stringify(labels));
       assert.ok(labels.includes("100% · fit 70% · floating"), JSON.stringify(labels));
       assert.equal(await page.locator(".bn-editor table").count(), 3);
       assert.equal(await page.locator(".bn-editor .nt-comment").count(), 2);

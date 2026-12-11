@@ -219,13 +219,18 @@ export const cssString = (s: string) =>
  * numéro de la dernière page quand il est connu (pages de garde non comptées, premier numéro choisi),
  * écrit tel quel à la place de {pages}.
  */
-export function bandContent(template: string, ctx: BandContext, lastPage?: number): string | null {
+export function bandContent(
+  template: string,
+  ctx: BandContext,
+  lastPage?: number,
+  typeset: (text: string) => string = (text) => text,
+): string | null {
   const parts = bandParts(template.trim(), ctx);
   if (parts.length === 0) return null;
   return parts
     .map((p) =>
       "text" in p
-        ? cssString(p.text)
+        ? cssString(typeset(p.text))
         : p.counter === "pages" && lastPage !== undefined
           ? cssString(String(lastPage))
           : `counter(${p.counter})`,
@@ -241,6 +246,8 @@ export type PrintExtras = {
   bandsOnCover?: boolean;
   /** Numéro de la dernière page, s'il est connu (sinon le nombre de pages). */
   lastPage?: number;
+  /** Typographie du texte de l'en-tête et du pied (espaces insécables du français). */
+  typeset?: (text: string) => string;
 };
 
 const BOXES = [
@@ -269,7 +276,7 @@ export function printCss(
 ): string {
   const m = s.margins;
   const boxes = BOXES.map(([band, side, box]) => {
-    const content = bandContent(s[band][side], ctx, extras.lastPage);
+    const content = bandContent(s[band][side], ctx, extras.lastPage, extras.typeset);
     if (!content) return `  @${box} { content: ""; }`;
     const align = side === "left" ? "left" : side === "right" ? "right" : "center";
     const pad = band === "header" ? "bottom" : "top";

@@ -31,6 +31,14 @@ describe("en-têtes et pieds de page", () => {
     expect(bandContent("   ", ctx)).toBeNull();
   });
 
+  it("applique la typographie du document au texte, pas aux compteurs", () => {
+    const french = (text: string) => text.replace(/ ([:?])/g, "\u00a0$1");
+    expect(bandContent("{titre} : page {page} ?", { ...ctx, title: "Bilan : S1" }, undefined, french)).toBe(
+      '"Bilan\u00a0: S1\u00a0: page " counter(page) "\u00a0?"',
+    );
+    expect(bandContent("{titre} : page {page}", ctx)).toBe('"Révisions : page " counter(page)');
+  });
+
   it("échappe le texte saisi", () => {
     const css = bandContent('a"b\\c</style>{x}\nd', ctx)!;
     expect(css).toBe('"a\\"b\\\\c\\3c /style>\\7b x\\7d  d"');

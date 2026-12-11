@@ -12,6 +12,7 @@ import {
   cleanDocStyle,
   docContentWidth,
   docStyleMap,
+  docText,
   docStyleBands,
   docStyleCss,
   isDefaultDocStyle,
@@ -19,6 +20,7 @@ import {
   readDocStyle,
   resolveDocStyle,
   THEMES,
+  type DocStyle,
 } from "./docStyle";
 import { readSheetSettings, writeDocLayout } from "./sheetSettings";
 
@@ -162,6 +164,36 @@ describe("style du document", () => {
     );
   });
 
+  it("lit la langue du document et la coupure des mots", () => {
+    expect(cleanDocStyle({ lang: "FR-ca", hyphenate: false })).toEqual({ lang: "fr-ca", hyphenate: false });
+    expect(cleanDocStyle({ lang: "français", hyphenate: "oui" })).toEqual({});
+    // Langue : celle de l'interface par défaut ; coupure : oui quand le texte est justifié.
+    expect(docText({}, "fr")).toEqual({ lang: "fr", hyphenate: false });
+    expect(docText({ lang: "en" }, "fr")).toEqual({ lang: "en", hyphenate: false });
+    expect(docText({ align: "justify" }, "fr")).toEqual({ lang: "fr", hyphenate: true });
+    expect(docText({ theme: "rapport-sobre" }, "fr")).toEqual({ lang: "fr", hyphenate: true });
+    expect(docText({ theme: "rapport-sobre", hyphenate: false }, "fr")).toEqual({ lang: "fr", hyphenate: false });
+    expect(docText({ hyphenate: true }, "en")).toEqual({ lang: "en", hyphenate: true });
+  });
+
+  it("coupe les mots du texte courant seulement, et garde au code en ligne sa chasse", () => {
+    const css = (style: DocStyle, target: "editor" | "export") => docStyleCss(cleanDocStyle(style), target, "S");
+    const justified = css({ align: "justify" }, "export");
+    expect(justified).toContain("S .page p, S .page li, S .page blockquote, S .page dd { hyphens: auto !important;");
+    expect(justified).toContain("hyphenate-limit-chars: 6 3 3 !important");
+    expect(justified).toMatch(/S \.page :is\(h1, [^)]*td, th, pre, code, figcaption[^)]*\)[^{]*\{ hyphens: manual/);
+    // Code en ligne d'un texte justifié : pas d'espacement de justification à l'intérieur.
+    expect(justified).toContain("S .page :not(pre) > code { text-justify: none !important; }");
+    expect(css({ align: "justify" }, "editor")).toContain("code { text-justify: none; }");
+    expect(css({}, "export")).not.toContain("text-justify");
+    // Désactivée : plus de coupure, même justifié ; activée sans justification.
+    const off = css({ align: "justify", hyphenate: false }, "export");
+    expect(off).not.toContain("hyphens: auto");
+    expect(off).toContain("hyphens: manual");
+    expect(css({ hyphenate: true }, "export")).toContain("hyphens: auto");
+    expect(css({ align: "left" }, "export")).not.toContain("hyphens");
+  });
+
   it("calcule la largeur du texte d'une feuille (images en pourcentage)", () => {
     const doc = new Y.Doc();
     writeDocLayout(doc, "a4");
@@ -206,6 +238,12 @@ describe("style du document côté serveur (MCP)", () => {
       toc: { depth: 6 },
     });
     expect(styleProblems({ toc: { depth: 3 }, table: { width: "auto" }, headings: { h1: { pageBreakBefore: "never" } } })).toEqual([]);
+    expect(styleProblems({ lang: "fr", hyphenate: false })).toEqual([]);
+    expect(styleProblems({ lang: "fr-CA" })).toEqual([]);
+    expect(styleProblems({ lang: "français", hyphenate: "non" })).toEqual([
+      "lang : étiquette de langue attendue (fr, en, fr-CA…)",
+      "hyphenate : true ou false est attendu",
+    ]);
     expect(styleProblems({ headings: { h1: { pageBreakBefore: "parfois" } } })).toEqual([
       'headings.h1.pageBreakBefore : valeur inconnue "parfois" (possibles : always, auto, never)',
     ]);

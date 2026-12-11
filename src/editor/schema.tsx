@@ -437,7 +437,13 @@ const TableBlock = {
   ...defaultBlockSpecs.table,
   config: {
     ...defaultBlockSpecs.table.config,
-    propSchema: { ...defaultBlockSpecs.table.config.propSchema, rowHeights: { default: "" }, tableWidth: { default: 0 } },
+    propSchema: {
+      ...defaultBlockSpecs.table.config.propSchema,
+      rowHeights: { default: "" },
+      tableWidth: { default: 0 },
+      tableColumns: { default: "" },
+      tableColumnsPx: { default: "" },
+    },
   },
   implementation: {
     ...defaultBlockSpecs.table.implementation,
@@ -455,6 +461,19 @@ const TableBlock = {
             default: 0,
             parseHTML: (el: HTMLElement) => Number(el.getAttribute("data-table-width")) || 0,
             renderHTML: (a: { tableWidth?: number }) => (a.tableWidth ? { "data-table-width": String(a.tableWidth) } : {}),
+          },
+          // Parts des colonnes telles qu'écrites (« 42% 13% 45% ») et les largeurs (px) qu'elles ont
+          // données : read_page les rend telles quelles tant que les colonnes gardent ces largeurs.
+          tableColumns: {
+            default: "",
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-table-columns") ?? "",
+            renderHTML: (a: { tableColumns?: string }) => (a.tableColumns ? { "data-table-columns": a.tableColumns } : {}),
+          },
+          tableColumnsPx: {
+            default: "",
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-table-columns-px") ?? "",
+            renderHTML: (a: { tableColumnsPx?: string }) =>
+              a.tableColumnsPx ? { "data-table-columns-px": a.tableColumnsPx } : {},
           },
         };
       },

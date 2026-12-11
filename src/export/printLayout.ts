@@ -23,6 +23,7 @@
  * dans leur page : le rendu ne change que là où une ligne serait restée seule.
  */
 import { AUTO_BREAK_FILL } from "../editor/docStyle";
+import { CODE_LINES } from "./leadIn";
 import { PAPER_FORMATS, type PrintSettings } from "./printSettings";
 
 /** Pixels CSS par millimètre (96 ppp). */
@@ -387,8 +388,8 @@ export function measureFlow(
       if (el.hasAttribute("data-defer")) item.defer = true;
     } else if (!unbreakable && LINE_TAGS.has(el.tagName)) {
       const lines = lineTops(el, rect.top);
-      // Deux lignes au moins de chaque côté (orphans et widows), une seule pour le code.
-      const keep = el.tagName === "PRE" ? 1 : 2;
+      // Deux lignes au moins de chaque côté (orphans et widows), trois pour le code (html.ts).
+      const keep = el.tagName === "PRE" ? CODE_LINES : 2;
       const cuts = cutPoints(lines, keep);
       if (cuts.length) item.cuts = cuts;
       if (lines.length > keep) item.firstPart = lines[keep];

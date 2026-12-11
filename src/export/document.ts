@@ -17,6 +17,7 @@ import {
 } from "../editor/docStyle";
 import type { SheetSettings } from "../editor/sheetSettings";
 import { printCss, type BandContext, type PrintSettings } from "./printSettings";
+import { frenchSpaces, isFrench } from "./typography";
 
 export type PageLook = {
   /** Style de texte de l'utilisateur appliqué à la page (null : aucun). */
@@ -84,7 +85,7 @@ export async function pageExportCss(
   print: PrintSettings | undefined,
   look: PageLook,
   ctx: BandContext,
-  numbering: { firstNumber: number; coverPages: number; lastPage?: number },
+  numbering: { firstNumber: number; coverPages: number; lastPage?: number; lang?: string },
 ): Promise<string> {
   const useStyle = !!look.textStyle && (print?.applyStyle ?? true);
   const resolved = resolveDocStyle(look.docStyle);
@@ -100,7 +101,13 @@ export async function pageExportCss(
           ctx,
           numbering.firstNumber,
           [useStyle ? bandCss(look.textStyle!) : "", own ? docBandCss(look.docStyle) : ""].filter(Boolean).join(" "),
-          { coverPages: numbering.coverPages, bandsOnCover: resolved.bandsOnCover, lastPage: numbering.lastPage },
+          {
+            coverPages: numbering.coverPages,
+            bandsOnCover: resolved.bandsOnCover,
+            lastPage: numbering.lastPage,
+            // En-tête et pied : même typographie que le texte (espaces insécables du français).
+            typeset: isFrench(numbering.lang) ? frenchSpaces : undefined,
+          },
         )
       : "",
   ]

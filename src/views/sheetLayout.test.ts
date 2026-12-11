@@ -102,6 +102,21 @@ describe("pagination des feuilles", () => {
     expect(where(r2, "p")).toEqual([1, 0, 0]);
   });
 
+  it("garde trois lignes de chaque côté d'un long bloc de code coupé", () => {
+    // Code de 10 lignes de 30 px posé à 680 : 4 lignes tiendraient (680 + 120 = 800).
+    const lines = Array.from({ length: 9 }, (_, k) => (k + 1) * 30);
+    const code = (top: number) => block("c", top, 300, { lines, keepLines: 3 });
+    const r = paginate([block("a", 0, 670), code(680)], [A]);
+    expect(r.spacers).toEqual([{ id: "c", offset: 120, height: 1000 + SHEET_GAP - (680 + 120) }]);
+    // 2 lignes seulement tiendraient : le bloc passe entier sur la feuille suivante.
+    const r2 = paginate([block("a", 0, 730), code(740)], [A]);
+    expect(r2.spacers).toEqual([]);
+    expect(where(r2, "c")).toEqual([1, 0, 0]);
+    // Il en tiendrait 8 sur 10 : la coupure laisse 3 lignes à la suite (7 + 3).
+    const r3 = paginate([block("a", 0, 550), code(560)], [A]);
+    expect(r3.spacers[0].offset).toBe(210);
+  });
+
   it("coupe plusieurs fois un bloc plus long qu'une feuille", () => {
     const lines = Array.from({ length: 59 }, (_, k) => (k + 1) * 30);
     const r = paginate([block("p", 0, 1800, { lines })], [A]);

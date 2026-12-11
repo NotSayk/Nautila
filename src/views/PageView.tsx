@@ -83,7 +83,7 @@ import { createStyle, pageStyle, styleBands, styleCss, styleScope, updateStyle }
 import { cachedPrintSettings, loadPrintSettings, type BandContext, type PrintSettings } from "../export/printSettings";
 import { ROTATE_SHEET_EVENT, SheetStage, storeColumns, storedColumns } from "./Sheet";
 import { darkCss } from "../util/darkColors";
-import { docStyleBands, docStyleCss, isDefaultDocStyle, resolveDocStyle, useDocStyle } from "../editor/docStyle";
+import { docStyleBands, docStyleCss, docText, isDefaultDocStyle, resolveDocStyle, useDocStyle } from "../editor/docStyle";
 import {
   leadingCovers,
   pageExportCss,
@@ -435,12 +435,14 @@ export function PageView({ id }: { id: string }) {
     // Pages de garde : non comptées ; {pages} devient alors le nombre de pages numérotées des feuilles.
     const coverPages = sheet ? leadingCovers(blocks) : 0;
     const info = sheetInfo.current;
+    const text = docText(docStyle, lang);
     const css = await pageExportCss(print, look, bandContext(), {
       firstNumber: sheet ? sheetSettings.firstNumber : 1,
       coverPages,
       lastPage: coverPages && info ? info.count - info.covers : undefined,
+      lang: text.lang,
     });
-    return renderPageHtml(meta, blocks, sources, t, lang, css);
+    return renderPageHtml(meta, blocks, sources, t, lang, css, text);
   };
 
   const exportHtml = async () => {
@@ -1027,6 +1029,8 @@ export function PageView({ id }: { id: string }) {
         className={`mx-auto pb-40 ${page.full_width || isDatabase || sheet ? "" : "max-w-[900px]"} ${sheet ? "sheet-mode" : ""} ${
           page.font === "sans" ? "" : `page-${page.font}`
         } ${page.small_text ? "page-small" : ""} ${textStyle ? styleScope(textStyle.id) : ""} ${ownStyle ? "nt-ds" : ""}`}
+        // Langue du document (coupure des mots de l'éditeur), si elle n'est pas celle de l'interface.
+        lang={docStyle.lang || undefined}
       >
         <SheetFrame
           sheet={

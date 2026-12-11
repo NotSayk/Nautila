@@ -6,6 +6,7 @@ import {
   collectNeeds,
   emptySources,
   escapeHtml,
+  EXPORT_CSS,
   isLeadIn,
   renderBlocksHtml,
   renderPageHtml,
@@ -310,7 +311,7 @@ describe("renderPageHtml", () => {
   });
 
   it("rend les blocs propres à Nautila", () => {
-    expect(html).toContain('<span class="fc-label">Question</span><div>Capitale ?</div>');
+    expect(html).toContain('<span class="fc-label">Question</span><div>Capitale\u202f?</div>');
     expect(html).toContain('<span class="fc-label">Réponse</span><div>Paris</div>');
     expect(html).toContain('<div class="callout"><span class="callout-icon">⚠️</span>');
     expect(html).toContain('<div class="columns"><div class="column" style="flex:1 1 0">');
@@ -447,6 +448,83 @@ describe("renderPageHtml", () => {
     );
     expect(body).toContain("width:50%");
     expect(body).not.toContain("note perso");
+  });
+
+  it("applique la typographie de la langue du document, pas celle de l'interface", () => {
+    const page = { ...PAGE, title: "Bilan : étape 1" };
+    const blocks: ExportBlock[] = [
+      { id: "h", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Partie 1 : contexte", styles: {} }] },
+      {
+        id: "p",
+        type: "paragraph",
+        props: {},
+        content: [
+          { type: "text", text: "Le développement est-il fini ? Lancez ", styles: {} },
+          { type: "text", text: "php spark migrate : ok ?", styles: { code: true } },
+          { type: "text", text: " puis ", styles: {} },
+          { type: "text", text: "php spark --all src/app", styles: { code: true } },
+          { type: "text", text: " à 10:30 ; « vite » !", styles: {} },
+        ],
+      },
+    ];
+    const body = (html: string) => html.slice(html.indexOf("<main"));
+    const fr = body(renderPageHtml(page, blocks, emptySources(), t, "en", "", { lang: "fr", hyphenate: true }));
+    expect(fr).toContain("Bilan\u00a0: étape 1");
+    expect(fr).toContain("Partie 1\u00a0: contexte");
+    expect(fr).toContain("fini\u202f?");
+    expect(fr).toContain("<code>php spark migrate : ok ?</code>");
+    // Option de commande : ne passe pas à la ligne après ses traits d'union.
+    expect(fr).toContain('<code>php spark <span class="nt-nobr">--all</span> <span class="nt-nobr">src/app</span></code>');
+    expect(fr).toContain("10:30\u202f; «\u202fvite\u202f»\u202f!");
+    expect(fr).toContain("déve\u00adlop\u00adpe\u00adment");
+    expect(fr).toMatch(/<main class="page[^"]* nt-hyphenated"/);
+    expect(EXPORT_CSS).toContain(".page.nt-hyphenated :is(p, li, blockquote, dd) { hyphens: manual !important;");
+    expect(fr).not.toContain("Par\u00adtie");
+    expect(renderPageHtml(page, blocks, emptySources(), t, "en", "", { lang: "fr", hyphenate: true })).toContain('<html lang="fr">');
+    // Document en anglais (interface en français) : rien ne change.
+    const en = renderPageHtml(page, blocks, emptySources(), t, "fr", "", { lang: "en", hyphenate: true });
+    expect(en).toContain('<html lang="en">');
+    expect(body(en)).not.toMatch(/[\u00a0\u202f\u00ad]/);
+    expect(body(en)).toBe(body(renderPageHtml(page, blocks, emptySources(), t, "en")));
+    // Sans coupure des mots : seulement les espaces.
+    expect(body(renderPageHtml(page, blocks, emptySources(), t, "fr"))).not.toContain("\u00ad");
+  });
+
+  it("garde entier un petit bloc de code, et avec lui le paragraphe qui l'annonce", () => {
+    const code = (id: string, lines: number): ExportBlock => ({
+      id,
+      type: "codeBlock",
+      props: { language: "text" },
+      content: [{ type: "text", text: Array.from({ length: lines }, (_, i) => `ligne ${i}`).join("\n") + "\n", styles: {} }],
+    });
+    const para = (id: string, text: string): ExportBlock => ({
+      id,
+      type: "paragraph",
+      props: {},
+      content: [{ type: "text", text, styles: {} }],
+    });
+    const body = renderBlocksHtml(
+      [
+        para("a", "Pour créer la table, lancez :"),
+        code("c1", 3),
+        para("b", "Puis la suite :"),
+        code("c2", 8),
+        para("c", "Et enfin :"),
+        code("c3", 9),
+        para("d", "Ce paragraphe finit par deux-points mais ne précède pas de code :"),
+        para("e", "Fin."),
+      ],
+      emptySources(),
+      t,
+    );
+    expect(body.match(/<pre class="[^"]*"/g)).toEqual(['<pre class="code nt-keep"', '<pre class="code nt-keep"', '<pre class="code"']);
+    expect(body.match(/<p class="lead">[^<]*/g)).toEqual([
+      '<p class="lead">Pour créer la table, lancez :',
+      '<p class="lead">Puis la suite :',
+      '<p class="lead">Et enfin :',
+    ]);
+    expect(EXPORT_CSS).toMatch(/pre\.code\.nt-keep \{ break-inside: avoid/);
+    expect(EXPORT_CSS).toMatch(/pre\.code \{ orphans: 3; widows: 3; \}/);
   });
 
   it("liste les images légendées dans la table des figures, avec ancres et pages", () => {

@@ -1295,10 +1295,16 @@ function docChunks(doc, imageRef = defaultImageRef) {
       return Number(Array.isArray(w) ? w[0] : w);
     });
     const total = widths.reduce((a, w) => a + w, 0);
-    const shares =
-      widths.length && widths.every((w) => Number.isFinite(w) && w > 0)
-        ? `, colonnes ${widths.map((w) => `${Math.round((w / total) * 1000) / 10}%`).join(" ")}`
-        : "";
+    const sized = widths.length && widths.every((w) => Number.isFinite(w) && w > 0);
+    // Parts écrites (<!-- tableau: colonnes 42% 13% 45% -->) rendues telles quelles tant que les
+    // colonnes gardent les largeurs qu'elles ont données ; sinon les parts actuelles, en % entiers.
+    const written = String(attr(node, "tableColumns") ?? "").trim();
+    const writtenPx = String(attr(node, "tableColumnsPx") ?? "").trim();
+    const shares = !sized
+      ? ""
+      : written && writtenPx === widths.map((w) => Math.round(w)).join(" ")
+        ? `, colonnes ${written}`
+        : `, colonnes ${widths.map((w) => `${Math.round((w / total) * 100)}%`).join(" ")}`;
     return `largeur ${Math.round(width)}%${shares}`;
   };
   const ALIGN_WORDS = { center: "centre", right: "droite", justify: "justifié" };

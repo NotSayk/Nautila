@@ -19,7 +19,7 @@ import { BLOCKS_MARK, HTML_MARK } from "../data/importer";
 import { applyPatchToBlocks } from "../data/pagePatch";
 import { editsToApply, markApplied, readPendingEdits } from "../data/pendingEdits";
 import { pageLayout, type PageFont, type PageLayout } from "../data/pages";
-import { applyDocStyleChange, readDocStyle, resolveDocStyle } from "../editor/docStyle";
+import { applyDocStyleChange, docText, readDocStyle, resolveDocStyle } from "../editor/docStyle";
 import { inkArray, inkByBlock } from "../editor/ink";
 import { knownLanguages, markdownBlocks } from "../editor/markdownBlocks";
 import { schema } from "../editor/schema";
@@ -177,10 +177,12 @@ window.nautilaRender = async (input) => {
     path: input.path,
     date: new Intl.DateTimeFormat(input.lang, { day: "numeric", month: "long", year: "numeric" }).format(Date.now()),
   };
+  const text = docText(look.docStyle, input.lang);
   const css = await pageExportCss(chosen, look, ctx, {
     firstNumber,
     coverPages,
     lastPage: coverPages ? input.lastPage : undefined,
+    lang: text.lang,
   });
   let tags: string[] = [];
   try {
@@ -199,7 +201,7 @@ window.nautilaRender = async (input) => {
     cover: input.page.cover,
   };
   // Titres "auto", images ajustées ou flottantes : décidés d'après les mesures du document (printLayout.ts).
-  const html = await withPrintLayout(renderPageHtml(meta, blocks, sources, t, input.lang, css), chosen, {
+  const html = await withPrintLayout(renderPageHtml(meta, blocks, sources, t, input.lang, css, text), chosen, {
     autoH1: resolveDocStyle(look.docStyle).headings?.h1?.pageBreakBefore === "auto",
   });
 

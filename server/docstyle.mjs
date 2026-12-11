@@ -141,6 +141,17 @@ export const STYLE_SCHEMA = {
       properties: { h1: H1, h2: HEADING, h3: HEADING, h4: HEADING },
     },
     align: { type: "string", enum: ["left", "justify"], description: "Alignement du texte courant" },
+    lang: {
+      type: "string",
+      pattern: "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$",
+      description:
+        "Langue du document (par défaut celle de l'interface). En français, au rendu (sans changer le texte) : espace insécable avant « : », espace fine insécable avant « ; ! ? » et à l'intérieur des guillemets « », hors code, URL et heures (10:30) ; dans le texte, les titres, les tableaux, les légendes, l'en-tête et le pied",
+    },
+    hyphenate: {
+      type: "boolean",
+      description:
+        "Coupure des mots en fin de ligne dans le texte courant (paragraphes, listes, citations ; jamais les titres, les tableaux ni le code), selon la langue du document, trois lettres au moins de chaque côté. Par défaut : oui quand le texte est justifié (align \"justify\")",
+    },
     inlineCode: {
       type: "string",
       enum: ["default", "plain", "subtle"],
@@ -315,7 +326,7 @@ export function styleProblems(patch) {
     } else if (schema.type === "string") {
       if (typeof value !== "string") problems.push(`${path} : un texte est attendu`);
       else if (schema.pattern && !new RegExp(schema.pattern).test(value))
-        problems.push(`${path} : couleur #rrggbb attendue`);
+        problems.push(`${path} : ${path === "lang" ? "étiquette de langue attendue (fr, en, fr-CA…)" : "couleur #rrggbb attendue"}`);
     }
   };
   check(patch, STYLE_SCHEMA, "");
