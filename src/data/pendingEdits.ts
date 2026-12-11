@@ -1,4 +1,5 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
+import { fromBase64 } from "../util/base64";
 import { DOC_THEMES, type DocTheme } from "../editor/docStyle";
 import { cleanPatch, type PatchOp } from "./pagePatch";
 import { pageLayout, type PageLayout } from "./pages";
@@ -10,6 +11,11 @@ import { pageLayout, type PageLayout } from "./pages";
  * de suite si elle est ouverte). Chaque modification a un identifiant, noté dans le document une fois
  * appliquée (carte `EDITS_MAP`) : un autre appareil ou un participant ne l'applique pas une seconde
  * fois, et le serveur sait lesquelles restent à faire.
+ *
+ * Deux appareils qui appliqueraient la même modification créeraient chacun leurs blocs, et la fusion
+ * des documents les garderait tous (texte en double, blocs ajoutés en fin de page). L'éditeur ne
+ * l'applique donc que si son document contient la version sur laquelle le serveur l'a calculée
+ * (`sv`, voir `covers`), et si le serveur la lui confie (sync/engine.ts, `claimEdits`).
  */
 export const EDITS_MARK = "<!--nautila-edits-->";
 export const EDITS_MAP = "nautila-edits";
@@ -27,6 +33,11 @@ export type PendingEdit = {
   theme?: DocTheme | string | null;
   /** Valeurs du style du document à fusionner (null : toutes retirées). Voir editor/docStyle.ts. */
   style?: Record<string, unknown> | null;
+  /**
+   * Version du document sur laquelle le serveur a calculé la modification (vecteur d'état Yjs, en
+   * base64) ; absente : serveur plus ancien, appliquée telle quelle.
+   */
+  sv?: string;
 };
 
 /** `base` : contenu d'une page jamais ouverte (Markdown, ou avec les repères HTML/blocs de l'import). */
@@ -49,6 +60,7 @@ function cleanEdit(raw: unknown): PendingEdit | null {
     edit.theme = r.theme as DocTheme | null;
   if (r.style === null || (r.style && typeof r.style === "object" && !Array.isArray(r.style)))
     edit.style = r.style as Record<string, unknown> | null;
+  if (typeof r.sv === "string" && r.sv.length <= 100_000) edit.sv = r.sv;
   return edit;
 }
 
@@ -68,6 +80,23 @@ const appliedMap = (doc: Y.Doc) => doc.getMap<number>(EDITS_MAP);
 
 /** Modifications pas encore appliquées à ce document. */
 export const editsToApply = (doc: Y.Doc, edits: PendingEdit[]) => edits.filter((e) => !appliedMap(doc).has(e.id));
+
+/**
+ * Le document contient-il la version `sv` (vecteur d'état) ? Sinon, la modification viserait des blocs
+ * qu'il n'a pas encore reçus : appliquée maintenant, elle ajouterait son texte à côté de l'ancien.
+ */
+export function covers(doc: Y.Doc, sv: string | undefined): boolean {
+  if (!sv) return true;
+  let wanted: Map<number, number>;
+  try {
+    wanted = Y.decodeStateVector(fromBase64(sv));
+  } catch {
+    return true;
+  }
+  const have = Y.decodeStateVector(Y.encodeStateVector(doc));
+  for (const [client, clock] of wanted) if ((have.get(client) ?? 0) < clock) return false;
+  return true;
+}
 
 /** Note dans le document qu'une modification est faite. */
 export function markApplied(doc: Y.Doc, id: string) {

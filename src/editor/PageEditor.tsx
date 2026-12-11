@@ -66,6 +66,7 @@ import { resolveFileUrl, saveFile, watchSharedFiles } from "../data/files";
 import { createPage, getPageDoc, savePageContent } from "../data/pages";
 import { pendingBlocks, pendingHtml, pendingMarkdown } from "../data/templates";
 import {
+  covers,
   editsToApply,
   markApplied,
   PENDING_EDITS_EVENT,
@@ -78,7 +79,7 @@ import { blockUrl, resolveBlockRefs, type PatchOp } from "../data/pagePatch";
 import { writeDocLayout } from "./sheetSettings";
 import { useT } from "../i18n";
 import { useStore } from "../store";
-import { REMOTE_DOC_EVENT } from "../sync/engine";
+import { claimEdits, REMOTE_DOC_EVENT } from "../sync/engine";
 import { knownRole, startShareSession, type ShareRole } from "../sync/share";
 import { fromBase64, toBase64 } from "../util/base64";
 import { notify } from "../views/dialogs";
@@ -490,7 +491,10 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     // Modifications de la même page arrivées d'un autre appareil : fusion en direct.
     const onRemote = (e: Event) => {
       const { id, ydoc, from } = (e as CustomEvent<{ id: string; ydoc: string; from?: object }>).detail;
-      if (id === pageId && from !== instance) Y.applyUpdate(doc, fromBase64(ydoc), LOCAL_ECHO);
+      if (id !== pageId || from === instance) return;
+      Y.applyUpdate(doc, fromBase64(ydoc), LOCAL_ECHO);
+      // Modifications qui attendaient cette version du document : nouvel essai.
+      if (queued.length) applyEdits();
     };
     window.addEventListener(REMOTE_DOC_EVENT, onRemote);
     doc.on("update", onUpdate);
@@ -520,16 +524,15 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
 
     // Modifications demandées par un connecteur IA (voir data/pendingEdits.ts). Une page partagée
     // attend d'avoir reçu la version des autres : remplacer une copie en retard doublerait le texte.
+    // De même, une modification n'est appliquée que sur un document qui contient la version sur
+    // laquelle le serveur l'a calculée, et seulement si le serveur la confie à cet appareil : deux
+    // appareils qui l'appliqueraient chacun garderaient, une fois fusionnés, les deux textes.
     let queued: PendingEdit[] = [];
     let editsTimer: ReturnType<typeof setTimeout> | undefined;
-    const applyEdits = () => {
-      clearTimeout(editsTimer);
-      shareSynced.waiting = null;
-      const todo = editsToApply(doc, queued);
-      queued = [];
-      if (disposed || !editableRef.current) return;
-      pendingEdits.delete(pageId);
-      if (!todo.length) return;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let editsBusy = false;
+    let editsAgain = false;
+    const apply = (todo: PendingEdit[]) => {
       const current = editorRef.current;
       separateHistory(current);
       for (const edit of todo) {
@@ -558,8 +561,47 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
       }
       separateHistory(current);
     };
+    const runEdits = async () => {
+      do {
+        editsAgain = false;
+        // Déjà appliquées ici, ou reçues appliquées d'un autre appareil : rien à faire.
+        queued = editsToApply(doc, queued);
+        if (disposed || !editableRef.current) {
+          queued = [];
+          break;
+        }
+        // Calculées sur une version que ce document n'a pas encore reçue : la synchronisation l'apportera
+        // (une modification distante relance l'essai).
+        const ready = queued.filter((e) => covers(doc, e.sv));
+        if (!ready.length) break;
+        const granted = await claimEdits(pageId, ready.map((e) => e.id));
+        if (disposed) return;
+        if (granted === null) {
+          // Serveur injoignable : nouvel essai plus tard.
+          retryTimer = setTimeout(applyEdits, 30_000);
+          break;
+        }
+        // Refusées : un autre appareil les applique ; son document arrivera par la synchronisation.
+        const allowed = new Set(granted);
+        queued = queued.filter((e) => !ready.includes(e));
+        const todo = editsToApply(doc, ready).filter((e) => allowed.has(e.id));
+        if (todo.length && !disposed && editableRef.current) apply(todo);
+      } while (editsAgain);
+      if (!queued.length) pendingEdits.delete(pageId);
+    };
+    const applyEdits = () => {
+      clearTimeout(editsTimer);
+      clearTimeout(retryTimer);
+      shareSynced.waiting = null;
+      if (editsBusy) {
+        editsAgain = true;
+        return;
+      }
+      editsBusy = true;
+      void runEdits().finally(() => (editsBusy = false));
+    };
     const takeEdits = (edits: PendingEdit[]) => {
-      queued.push(...edits);
+      queued.push(...edits.filter((e) => !queued.some((q) => q.id === e.id)));
       if (!shareSynced.shareId || shareSynced.done) return applyEdits();
       shareSynced.waiting = applyEdits;
       clearTimeout(editsTimer);
@@ -581,6 +623,7 @@ export const PageEditor = forwardRef<PageEditorHandle, Props>(function PageEdito
     window.addEventListener("pagehide", flush);
     return () => {
       clearTimeout(editsTimer);
+      clearTimeout(retryTimer);
       if (shareSynced.waiting === applyEdits) shareSynced.waiting = null;
       window.removeEventListener(PENDING_EDITS_EVENT, onEdits);
       doc.off("update", onUpdate);

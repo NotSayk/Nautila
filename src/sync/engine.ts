@@ -132,6 +132,25 @@ async function accountApi<T>(path: string, body: unknown = {}): Promise<T> {
   return api<T>(state.server, path, body, state.token);
 }
 
+/**
+ * Demande au serveur d'appliquer ici des modifications en attente d'une page (voir
+ * data/pendingEdits.ts) : il ne les confie qu'à un appareil à la fois, et jamais une modification
+ * qu'il sait déjà appliquée. Renvoie celles que cet appareil peut appliquer ; toutes sans compte ou
+ * avec un serveur qui ne connaît pas cette demande ; null s'il ne répond pas (à redemander plus tard).
+ */
+export async function claimEdits(pageId: string, ids: string[]): Promise<string[] | null> {
+  const state = await getSyncState();
+  if (!state.server || !state.token) return ids;
+  try {
+    const { granted } = await api<{ granted?: unknown }>(state.server, "edits/claim", { page: pageId, ids }, state.token);
+    return Array.isArray(granted) ? granted.filter((id): id is string => typeof id === "string") : [];
+  } catch (err) {
+    // Serveur plus ancien (adresse inconnue) ou page absente du compte : comme avant, appliquées ici.
+    if (err instanceof SyncError && err.status === 404) return ids;
+    return null;
+  }
+}
+
 /** Crée un jeton pour le connecteur MCP ; renvoie l'adresse du connecteur et le jeton. */
 export async function createAccessToken(): Promise<{ url: string; token: string }> {
   const { token } = await accountApi<{ token: string }>("token");

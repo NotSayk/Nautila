@@ -444,6 +444,61 @@ describe("serveur", () => {
     assert.equal((await mcp("update_page", { page_id: "p3", markdown: "x" })).isError, true);
   });
 
+  it("ne confie une modification en attente qu'à un appareil à la fois, avec la version de son calcul", async () => {
+    const token = await account("ines");
+    const other = (await call(base, "/api/login", { body: { username: "ines", password: PASSWORD }, headers: fromNewIp() }))
+      .json.token;
+    const { json } = await call(base, "/api/token", { token });
+    const tool = async (name, args) => {
+      const { json: out } = await call(base, "/mcp", {
+        token: json.token,
+        body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      });
+      assert.equal(out.result.isError, undefined, JSON.stringify(out.result));
+      return JSON.parse(out.result.content[0].text);
+    };
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    const words = new Y.XmlText();
+    words.insert(0, "texte");
+    paragraph.insert(0, [words]);
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", "b1");
+    container.insert(0, [paragraph]);
+    const group = new Y.XmlElement("blockGroup");
+    group.insert(0, [container]);
+    doc.getXmlFragment("doc").insert(0, [group]);
+    const ydoc = () => Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    const page = { id: "c1", title: "Cours", kind: "note", layout: null, body: "texte", import_md: null, updated_at: 1 };
+    await call(base, "/api/sync", {
+      token,
+      body: { since: 0, changes: [{ tbl: "pages", id: "c1", at: 1, data: { ...page, ydoc: ydoc() } }] },
+    });
+    await tool("update_page", { page_id: "c1", markdown: "autre texte" });
+    const { json: pulled } = await call(base, "/api/sync", { token, body: { since: 0 } });
+    const data = pulled.changes.find((c) => c.tbl === "pages" && c.id === "c1").data;
+    const [edit] = JSON.parse(data.import_md.slice("<!--nautila-edits-->".length)).edits;
+    // Version du document sur laquelle elle est calculée : un appareil en retard attend de l'avoir.
+    assert.equal(edit.sv, Buffer.from(Y.encodeStateVector(doc)).toString("base64"));
+
+    const claim = async (who, ids, pageId = "c1") => call(base, "/api/edits/claim", { token: who, body: { page: pageId, ids } });
+    assert.deepEqual((await claim(token, [edit.id, "inconnue"])).json, { granted: [edit.id] });
+    // Le même appareil peut la redemander (éditeur remonté) ; un autre attend.
+    assert.deepEqual((await claim(token, [edit.id])).json, { granted: [edit.id] });
+    assert.deepEqual((await claim(other, [edit.id])).json, { granted: [] });
+    // Une fois appliquée (notée dans le document du serveur), elle n'est plus confiée à personne.
+    doc.getMap("nautila-edits").set(edit.id, 1);
+    await call(base, "/api/sync", {
+      token,
+      body: { since: 0, changes: [{ tbl: "pages", id: "c1", at: Date.now() + 1000, data: { ...page, ydoc: ydoc() } }] },
+    });
+    assert.deepEqual((await claim(token, [edit.id])).json, { granted: [] });
+    // Demandes mal formées, page inconnue.
+    assert.equal((await call(base, "/api/edits/claim", { token, body: { page: "c1" } })).status, 400);
+    assert.equal((await claim(token, [edit.id], "absente")).status, 404);
+    assert.equal((await call(base, "/api/edits/claim", { body: { page: "c1", ids: [] } })).status, 401);
+  });
+
   it("règle la mise en forme d'un document par le connecteur MCP", async () => {
     const token = await account("leonie");
     const { json } = await call(base, "/api/token", { token });

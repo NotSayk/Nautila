@@ -1548,6 +1548,38 @@ function keepPendingEdits(current, data) {
   return { ...data, import_md: editsMark(base, [...(incoming?.edits ?? []), ...missing]) };
 }
 
+/**
+ * Appareils (sessions) à qui des modifications en attente ont été confiées : clé « compte|page|modification ».
+ * Deux appareils qui appliqueraient la même modification créeraient chacun leurs blocs, et la fusion des
+ * documents les garderait tous ; elle n'est donc confiée qu'à un appareil à la fois, pour CLAIM_TTL.
+ */
+const editClaims = new Map();
+const CLAIM_TTL = 10 * 60_000;
+
+/** Demande d'un appareil (POST /api/edits/claim) : les modifications qu'il peut appliquer maintenant. */
+function claimEdits(auth, body) {
+  const ids = body?.ids;
+  if (typeof body?.page !== "string" || !Array.isArray(ids) || ids.length > MAX_PENDING_EDITS)
+    throw new HttpError(400, "page et ids attendus");
+  if (!ids.every((id) => typeof id === "string" && id.length <= 100)) throw new HttpError(400, "ids invalides");
+  const page = findPage(auth.user, body.page);
+  // Seulement celles que le document du serveur ne note pas encore comme faites.
+  const pending = new Set(unapplied(storedEdits(page.import_md)?.edits ?? [], page.ydoc).map((e) => e.id));
+  const now = Date.now();
+  if (editClaims.size > 10_000)
+    for (const [key, claim] of editClaims) if (now - claim.at >= CLAIM_TTL) editClaims.delete(key);
+  const granted = [];
+  for (const id of new Set(ids)) {
+    if (!pending.has(id)) continue;
+    const key = `${auth.user.id}|${page.id}|${id}`;
+    const claim = editClaims.get(key);
+    if (claim && claim.device !== auth.hash && now - claim.at < CLAIM_TTL) continue;
+    editClaims.set(key, { device: auth.hash, at: now });
+    granted.push(id);
+  }
+  return { granted };
+}
+
 /** Modification du contenu (remplacement, ajout, ou opérations sur les blocs) encore en attente. */
 const contentEdit = (e) => !!e.mode || Array.isArray(e.patch);
 
@@ -1778,6 +1810,9 @@ function writePage(user, page, { markdown, mode = "replace", title, format, look
       if (changed) next.body = newText;
     }
     if (format !== undefined) edit.layout = format;
+    // Version du document sur laquelle la modification est calculée : un appareil qui ne l'a pas encore
+    // reçue attend de l'avoir avant de l'appliquer (voir src/data/pendingEdits.ts, covers).
+    if (contentEdit(edit) && read.doc) edit.sv = Buffer.from(Y.encodeStateVector(read.doc)).toString("base64");
     if (wanted(edit)) edits = [...edits, edit];
     next.import_md = edits.length ? editsMark(null, edits) : null;
   }
@@ -2961,6 +2996,8 @@ async function handle(req, res) {
       return send(200, await changePassword(auth, await readJson(req, AUTH_BODY), ip));
     case "/api/sync":
       return send(200, sync(user, await readJson(req)));
+    case "/api/edits/claim":
+      return send(200, claimEdits(auth, await readJson(req, SMALL_BODY)));
     case "/api/token": {
       // Jeton du connecteur MCP : distinct des sessions, refusé ailleurs que sur /mcp.
       const token = issueToken(user.id, "mcp");
